@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.22 - 2026-12-06
+
+- Add cross-spawn ^7.1.2 as a direct dependency so consumers with a locked lockfile get the fixed version (CVE-2026-137199) when updating jev-dev-harness, instead of staying on the vulnerable 7.0.6 pinned transitively via @modelcontextprotocol/sdk.
+- No source code, configuration, or behavior changes.
+
 ## 0.2.21 - 2026-12-06
 
 - Update transitive dependency cross-spawn from 7.0.6 to 7.1.2 to fix the Windows batch command injection vulnerability (CVE-2026-137199). The 7.1.0 patch was incomplete; 7.1.2 is the fixed version.

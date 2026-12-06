@@ -1,6 +1,6 @@
 {
   "name": "jev-dev-harness",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "engines": {
     "node": ">=22"
   },

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.21 - 2026-12-06
+
+- Update transitive dependency cross-spawn from 7.0.6 to 7.1.2 to fix the Windows batch command injection vulnerability (CVE-2026-137199). The 7.1.0 patch was incomplete; 7.1.2 is the fixed version.
+- No source code, configuration, or behavior changes.
+
 ## 0.2.20 - 2026-11-30
 
 - Add a separate, opt-in MCP transport preview for the synthetic Antigravity to Codex pilot. It exposes a proposal and a preview result without starting Codex, creating a session, or writing a diff.

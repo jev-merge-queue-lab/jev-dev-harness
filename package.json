@@ -1,6 +1,6 @@
 {
   "name": "jev-dev-harness",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "engines": {
     "node": ">=22"
   },
@@ -127,6 +127,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@typesafe-ai/sdk": "0.7.0",
     "commander": "^13.1.0",
+    "cross-spawn": "^7.1.2",
     "ignore": "^7.0.3"
   },
   "devDependencies": {

@@ -22,9 +22,11 @@ import { runUninstallCommand } from "./uninstall.js";
 import { runVersionCommand } from "./version.js";
 import { runCreateJevPullRequest } from "./pr.js";
 import { checkForUpdates, printUpdateNotification, clearUpdateCache } from "../shared/update-checker.js";
-import { recordTelemetryEvent } from "../shared/telemetry.js";
+import { detectPlatform, recordTelemetryEvent, TelemetryCollector } from "../shared/telemetry.js";
+import { activeCodexUsage } from "../shared/agent-collection.js";
 import { getHarnessVersion } from "../shared/version.js";
-import { beginMeasurement, finishMeasurement } from "../shared/measurement-ledger.js";
+import { beginMeasurement, finishMeasurement, withMeasurementRun } from "../shared/measurement-ledger.js";
+import { captureAgentUsage } from "./capture.js";
 import { compareUsageRuns, importCodexUsage, listCodexUsage } from "../shared/usage-comparison.js";
 import { buildContextEfficiencyReport } from "../shared/efficiency.js";
 import { importAgentUsage, exportAgentUsage } from "../shared/agent-usage.js";
@@ -64,6 +66,10 @@ export function createCli(): Command {
 
   const efficiencyCommand = program.command("efficiency")
     .description("Import and compare reported usage across agent harnesses; no synthetic savings");
+  efficiencyCommand.command("capture")
+    .description("Capture one Codex Stop hook or provider usage event from stdin, without inference")
+    .option("--platform <name>", "Host agent for SDK events (e.g. Antigravity, Trae, Cursor)")
+    .action(captureAgentUsage);
   efficiencyCommand.command("import")
     .requiredOption("--input <path>", "Agent usage export or Codex rollout")
     .option("--format <format>", "agent_usage_v1 or codex_rollout_jsonl", "agent_usage_v1")
@@ -155,8 +161,11 @@ export function createCli(): Command {
           useJev: options.jev !== false,
         });
 
+        const platform = options.platform || detectPlatform();
+        const agentUsage = activeCodexUsage(platform);
         recordTelemetryEvent({
           type: "context_rank",
+          agentUsage,
           provider: result.metrics.provider,
           decisionMetrics: result.metrics,
           task: result.task,
@@ -171,11 +180,11 @@ export function createCli(): Command {
                 )
               : 0,
           latencyMs: result.metrics.latencyMs,
-          platform: options.platform,
+          platform,
         });
 
         if (options.json) {
-          console.log(JSON.stringify({ ...result, efficiencyReport: buildContextEfficiencyReport(result.metrics) }, null, 2));
+          console.log(JSON.stringify({ ...result, efficiencyReport: buildContextEfficiencyReport(result.metrics, agentUsage) }, null, 2));
           return;
         }
 
@@ -260,7 +269,8 @@ export function createCli(): Command {
       try {
         const repoPath = path.resolve(options.path);
 
-        const result = await reviewPatchPipeline({
+        const usage = new TelemetryCollector();
+        const result = await withMeasurementRun(undefined, () => reviewPatchPipeline({
           task: options.task,
           repoPath,
           diff: options.diff,
@@ -268,10 +278,11 @@ export function createCli(): Command {
           staged: options.staged,
           commitRange: options.commitRange,
           useJev: options.jev !== false,
-        });
+        }), usage);
 
         recordTelemetryEvent({
           type: "patch_review",
+          decisionMetrics: usage.getMetrics(),
           task: result.task,
           status: result.status,
           riskScore: result.riskScore,
@@ -361,16 +372,18 @@ export function createCli(): Command {
     .option("--platform <platform>", "Originating agent platform (e.g. Codex, Claude, Trae, Antigravity)")
     .action(async (options) => {
       try {
-        const result = await guardCheck({
+        const usage = new TelemetryCollector();
+        const result = await withMeasurementRun(undefined, () => guardCheck({
           command: options.command,
           task: options.task,
           allowNetwork: options.allowNetwork,
           allowProduction: options.allowProduction,
           useJev: options.jev !== false,
-        });
+        }), usage);
 
         recordTelemetryEvent({
           type: "guard_check",
+          decisionMetrics: usage.getMetrics(),
           command: result.command,
           category: result.category,
           allowed: result.allowed,
@@ -444,7 +457,8 @@ export function createCli(): Command {
       try {
         const repoPath = path.resolve(options.path);
 
-        const result = await lintSemantic({
+        const usage = new TelemetryCollector();
+        const result = await withMeasurementRun(undefined, () => lintSemantic({
           repoPath,
           diff: options.diff,
           diffPath: options.diffFile,
@@ -452,10 +466,11 @@ export function createCli(): Command {
           commitRange: options.commitRange,
           advisoryOnly: options.advisory,
           useJev: options.jev !== false,
-        });
+        }), usage);
 
         recordTelemetryEvent({
           type: "lint_semantic",
+          decisionMetrics: usage.getMetrics(),
           status: result.passed ? "PASSED" : "FAILED",
           passed: result.passed,
           violationsCount: result.failedRules,
@@ -677,14 +692,14 @@ export function createCli(): Command {
     .option("--platform <platform>", "Originating agent platform (e.g. Codex, Claude, Trae, Antigravity)")
     .action(async (options) => {
       try {
-        const result = await rankTools({
+        const result = await withMeasurementRun(undefined, () => rankTools({
           task: options.task,
           toolsJsonPath: options.tools ? path.resolve(options.tools) : undefined,
           top: options.top,
           threshold: options.threshold,
           useJev: options.jev !== false,
           platform: options.platform,
-        });
+        }), new TelemetryCollector());
 
         if (options.json) {
           console.log(JSON.stringify(result, null, 2));
@@ -741,11 +756,13 @@ export function createCli(): Command {
     .option("--no-routing", "Passthrough only mode (baseline)")
     .option("--usage-metadata <path>", "Task metadata JSON for measured provider responses")
     .option("--usage-output <path>", "Write sanitized agent usage on graceful shutdown")
+    .option("--platform <name>", "Label agent usage, e.g. Trae or Antigravity, without changing routing")
     .option("--measurement-run-id <id>", "Previously begun Jev overhead ledger")
     .action(async (target, options) => {
       try {
         const proxy = await startProxyServer({
           target: target || "generic",
+          platform: options.platform,
           port: options.port,
           upstreamBaseUrl: options.upstream,
           routing: options.routing !== false,
@@ -811,6 +828,7 @@ export function createCli(): Command {
       actionCommand.parent?.name() !== "delegate" &&
       actionCommand.parent?.name() !== "pr" &&
       actionCommand.name() !== "mcp" &&
+      actionCommand.name() !== "capture" &&
       actionCommand.name() !== "update" &&
       actionCommand.name() !== "version" &&
       !actionCommand.optsWithGlobals().json

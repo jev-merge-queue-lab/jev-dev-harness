@@ -1,4 +1,5 @@
 import type { TelemetryMetrics } from "./telemetry.js";
+import type { AgentSample } from "./agent-collection.js";
 
 export const FACTUAL_EFFICIENCY_INSTRUCTION = [
   "Apresente um bloco '### ⚡ Eficiência Jev' conciso e pertinente à tarefa, usando somente resultados observados.",
@@ -6,6 +7,7 @@ export const FACTUAL_EFFICIENCY_INSTRUCTION = [
   "Se scanPartial for true, informe que a varredura foi parcial e complemente a busca quando necessário.",
   "Se a chamada falhar ou expirar, informe o ocorrido sem inventar contagens ou causa. Indique fallback e motivo quando retornados.",
   "Informe tokens e custos das respostas validadas com cobertura. Identifique priceEstimate como estimativa de tabela e cacheReuse como entrada histórica, separados do custo reportado.",
+  "Separe agentUsage do uso do Jev. Indique turno parcial se complete for false. standardCredits é uma estimativa pela tarifa Standard. Só credits representa créditos informados.",
   "Economia da tarefa permanece não medida sem comparação válida com baseline. Com manifesto disponível, use jev_compare_usage e separe os saldos do agente, do conjunto com Jev, dos créditos e dos recibos.",
   "Cache e heurística não são chamadas novas ao modelo. Só afirme verificação de comandos, auditoria de diff ou lint quando executada, com escopo e resultado.",
 ].join(" ");
@@ -57,8 +59,10 @@ export function buildModelUsageReport(metrics: TelemetryMetrics) {
   };
 }
 
-export function buildContextEfficiencyReport(metrics: TelemetryMetrics) {
+export function buildContextEfficiencyReport(metrics: TelemetryMetrics, sample?: AgentSample) {
   const usage = buildModelUsageReport(metrics);
+  const agentUsage = sample && { source: sample.source, provider: sample.provider, complete: sample.complete,
+    usage: sample.usage, costUsd: sample.costUsd, credits: sample.credits, standardCredits: sample.standardCredits };
   const { newModelCalls, reportedCostUsd, priceEstimate, costCoverage: { costedRequests } } = usage;
   const summaryMessage = [
     "### ⚡ Eficiência Jev",
@@ -69,6 +73,9 @@ export function buildContextEfficiencyReport(metrics: TelemetryMetrics) {
     `- Execução: ${metrics.latencyMs} ms; fallback: ${metrics.fallbackUsed ? "sim" : "não"}${metrics.fallbackReason ? ` (${metrics.fallbackReason})` : ""}; erros: ${metrics.errors}. Este ranking não audita comandos ou diffs.`,
     ...(priceEstimate ? [`- Preço de tabela estimado em US$ ${priceEstimate.costUsd} para ${priceEstimate.requests} chamadas sem cobrança informada. Desconto estimado de US$ ${priceEstimate.discountVsStandardUsd} sobre a tarifa padrão.`] : []),
     ...(metrics.cachedInputRequests ? [`- As decisões reutilizadas tinham ${metrics.cachedInputTokens} tokens de entrada nas chamadas originais (${metrics.cachedInputRequests}/${metrics.cacheHits} acertos com registro). Esses tokens ficam fora do consumo novo.`] : []),
+    ...(agentUsage ? [`- Agente (${agentUsage.complete ? "turno concluído" : "turno parcial"}) consumiu ${agentUsage.usage.totalTokens ?? "quantidade desconhecida de"} tokens. `
+      + (agentUsage.credits ? `Créditos informados em ${agentUsage.credits.unit} somam ${agentUsage.credits.amount}.` : "Débito em créditos não informado.")
+      + (agentUsage.standardCredits === null ? "" : ` Estimativa pela tarifa Standard de ${agentUsage.standardCredits} créditos.`)] : []),
     "- Economia da tarefa não medida. Use jev_compare_usage com execuções equivalentes sem e com Jev.",
   ].join("\n");
   return {
@@ -77,6 +84,7 @@ export function buildContextEfficiencyReport(metrics: TelemetryMetrics) {
     candidatesAfterFilters: metrics.filteredCandidates,
     candidatesEvaluated: metrics.evaluatedCandidates ?? null,
     selectedFiles: metrics.selectedCount,
+    agentUsage,
     scanPartial: metrics.scanPartial ?? null,
     scanBudgetMs: metrics.scanBudgetMs ?? null,
     scanElapsedMs: metrics.scanElapsedMs ?? null,

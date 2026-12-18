@@ -5,6 +5,7 @@
 - Use Jev 1.16 for unpinned TypeSafe, OpenRouter and Vercel decisions. Keep explicit model choices and existing cache isolation.
 - Show per-tool MCP token coverage, separate native TypeSafe list-price estimates from reported charges, and track the original input of reused ranking decisions.
 - Compare explicitly reported agent credits in matching units. Dashboard cards display signed differences from the latest validated comparison, including increases and zeroes.
+- Group Jev usage by client and capture agent counters through a Codex Stop hook, SDK completion events or a configured proxy. Show coverage, partial turns and estimated Standard credits separately from reported charges.
 - Restart MCP and dashboard processes after updating. Check application-specific thresholds before switching pinned models.
 
 ## 0.2.22 - 2026-12-06

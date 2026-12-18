@@ -2,11 +2,12 @@ import * as http from "node:http";
 import { URL } from "node:url";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { exportAgentUsage, parseAgentUsage, unknownAgentUsage } from "../shared/agent-usage.js";
+import { exportAgentUsage, parseAgentUsage, unknownAgentUsage, type AgentCredits } from "../shared/agent-usage.js";
+import { usageSample } from "../shared/agent-collection.js";
 import { withMeasurementRun } from "../shared/measurement-ledger.js";
 import { ResponseUsageObserver } from "./usage-observer.js";
 import { SafeJevClient } from "../shared/typesafe-client.js";
-import { recordTelemetryEvent } from "../shared/telemetry.js";
+import { recordTelemetryEvent, TelemetryCollector } from "../shared/telemetry.js";
 import { decideRoute } from "./router.js";
 import type { ProxyAgentTarget, ProxyOptions, ProxyServerInstance, RoutingDecision } from "./types.js";
 
@@ -39,6 +40,9 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
     "https://api.openai.com";
   const quiet = options.quiet ?? false;
   const routingEnabled = options.routing !== false;
+  const provider = new URL(upstreamBaseUrl).hostname;
+  const platform = options.platform || (typeof options.usageMetadata?.harness === "string" ? options.usageMetadata.harness : undefined)
+    || ({ codex: "Codex", claude: "Claude", gemini: "Gemini", opencode: "OpenCode", generic: "Proxy Gateway" })[target];
   if (Boolean(options.usageMetadata) !== Boolean(options.usageOutputPath)) throw new Error("Provide usageMetadata and usageOutputPath together");
   if (options.usageMetadata && routingEnabled && options.usageMetadata.jevCallsObserved !== true) throw new Error("A measured baseline must use --no-routing; declare Jev enabled otherwise");
   if (options.usageOutputPath && fs.existsSync(options.usageOutputPath)) throw new Error("Usage export already exists");
@@ -74,7 +78,9 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", async () => {
       const requestId = randomUUID();
-      let captured = { usage: unknownAgentUsage(), costUsd: undefined as number | undefined };
+      const decisions = new TelemetryCollector();
+      let captured = { usage: unknownAgentUsage(), costUsd: undefined as number | undefined, credits: null as AgentCredits | null };
+      let decision: RoutingDecision | undefined;
       let requestModelMatches = true;
       try {
         const rawBody = Buffer.concat(chunks).toString("utf-8");
@@ -90,7 +96,6 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
           // Non-JSON or streaming input
         }
 
-        let decision: RoutingDecision = { mode: "passthrough", latencyMs: 0, reason: "non_json" };
         let modifiedBody = rawBody;
 
         if (isJson && parsedBody) {
@@ -98,7 +103,7 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
           const requestModel = parsedBody.model ?? /\/models\/([^/:?]+)/.exec(reqUrl)?.[1];
           requestModelMatches = !options.usageMetadata || requestModel === options.usageMetadata.model;
           decision = await withMeasurementRun(options.measurementRunId,
-            () => decideRoute(parsedBody, target, jevClient, routingEnabled));
+            () => decideRoute(parsedBody, target, jevClient, routingEnabled), decisions);
 
           if (decision.mode === "forced" && decision.tool) {
             if (target === "codex" && parsedBody.input) {
@@ -124,25 +129,6 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
             }
             modifiedBody = JSON.stringify(parsedBody);
           }
-
-          const agentName =
-            target === "codex" ? "Codex" :
-            target === "claude" ? "Claude" :
-            target === "gemini" ? "Gemini" :
-            target === "opencode" ? "OpenCode" : "Proxy Gateway";
-
-          // Record Telemetry Event
-          recordTelemetryEvent({
-            type: "proxy_turn",
-            agent: target,
-            mode: decision.mode,
-            tool: (decision as any).tool,
-            confidence: (decision as any).confidence,
-            latencyMs: decision.latencyMs || 0,
-            harness: `Proxy (${target})`,
-            provider: decision.provider || jevClient.provider || "typesafe",
-            platform: agentName,
-          });
 
           if (!quiet) {
             const timeStr = new Date().toLocaleTimeString();
@@ -178,7 +164,7 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
         });
 
         res.writeHead(upstreamRes.status, resHeaders);
-        const observer = options.usageMetadata ? new ResponseUsageObserver(
+        const observer = decision || options.usageMetadata ? new ResponseUsageObserver(
           upstreamRes.headers.get("content-type")?.includes("text/event-stream") ?? false) : undefined;
 
         if (upstreamRes.body) {
@@ -191,8 +177,10 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
           }
         }
         if (observer && upstreamRes.ok && requestModelMatches) {
-          const result = observer.finish();
-          if (!result.model || result.model === options.usageMetadata?.model) captured = { usage: result.usage, costUsd: result.costUsd };
+          const result = observer.finish(provider);
+          if (!options.usageMetadata || !result.model || result.model === options.usageMetadata.model) {
+            captured = { usage: result.usage, costUsd: result.costUsd, credits: result.credits ?? null };
+          }
         }
         res.end();
       } catch (err) {
@@ -204,8 +192,16 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
           res.end(JSON.stringify({ error: "Bad Gateway", message: (err as Error).message }));
         }
       } finally {
-        if (options.usageMetadata) usageEvents.push({ requestId, provider: new URL(upstreamBaseUrl).hostname,
-          format: "normalized", usage: captured.usage, costUsd: captured.costUsd });
+        const event = { requestId, provider, format: "normalized" as const, ...captured, costUsd: captured.costUsd ?? null };
+        if (options.usageMetadata) usageEvents.push(event);
+        if (decision) {
+          recordTelemetryEvent({
+            type: "proxy_turn", agent: target, mode: decision.mode, platform,
+            tool: decision.tool, confidence: decision.confidence, latencyMs: decision.latencyMs ?? 0,
+            harness: `Proxy (${target})`, provider: decision.provider || jevClient.provider,
+            decisionMetrics: decisions.getMetrics(), agentUsage: usageSample("proxy", event),
+          });
+        }
       }
     });
   });

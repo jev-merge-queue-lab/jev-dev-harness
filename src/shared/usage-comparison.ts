@@ -69,6 +69,9 @@ function difference(end: CodexTokenUsage, start: CodexTokenUsage): CodexTokenUsa
   result.cacheWriteInputTokens = end.cacheWriteInputTokens === null || start.cacheWriteInputTokens === null
     ? null : end.cacheWriteInputTokens - start.cacheWriteInputTokens;
   if (result.cacheWriteInputTokens !== null && result.cacheWriteInputTokens < 0) throw new Error("Codex cache-write counter reset");
+  if (result.cachedInputTokens > result.inputTokens || result.reasoningOutputTokens > result.outputTokens) {
+    throw new Error("Inconsistent Codex token interval");
+  }
   return result;
 }
 
@@ -152,6 +155,18 @@ function selectCodexInterval(parsed: ReturnType<typeof parseCodexRollout>, reque
 
 export function importCodexUsage(file: string, requestedTurnId?: string) {
   return selectCodexInterval(parseCodexRollout(file), requestedTurnId);
+}
+
+/** Stop hooks can precede task_complete. Never use these snapshots for paired comparisons. */
+export function readCodexSnapshot(file: string, sessionId: string, turnId?: string) {
+  const { metadata, turns } = parseCodexRollout(file);
+  const id = turnId ?? [...turns.keys()].at(-1);
+  const turn = id && turns.get(id);
+  if (metadata.id !== sessionId || !turn || (!turnId && turn.complete)
+      || !turn.after || !turn.model || turn.invalid || turn.model === "codex-auto-review") {
+    throw new Error("Codex session or token interval unavailable");
+  }
+  return { id, model: turn.model, usage: difference(turn.after, turn.before), complete: turn.complete };
 }
 
 /** Discover recent local intervals without displaying prompts or other chat content. */

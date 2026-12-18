@@ -5,10 +5,13 @@ import vm from "node:vm";
 // Exercise the actual inline dashboard code without introducing a DOM dependency.
 function dashboard(storage = new Map<string, string>()) {
   const elements = new Map<string, any>();
-  const document = { getElementById(id: string) {
+  const document = { createElement(tag: string) {
+    return { tag, textContent: "", children: [] as any[], append(...children: any[]) { this.children.push(...children); } };
+  }, getElementById(id: string) {
     if (!elements.has(id)) {
       const hidden = new Set(["hidden"]);
       elements.set(id, { textContent: "", href: "", hidden,
+        replaceChildren(...nodes: any[]) { this.children = nodes; },
         classList: { add: (c: string) => hidden.add(c), toggle: (c: string, on: boolean) => on ? hidden.add(c) : hidden.delete(c) },
         addEventListener(_event: string, fn: () => void) { this.click = fn; }, click() {},
         set innerHTML(_html: string) { throw new Error("Untrusted markup rendered"); } });
@@ -21,10 +24,27 @@ function dashboard(storage = new Map<string, string>()) {
   const end = html.indexOf("    // Init & Language Auto-detection", start);
   if (start < 0 || end < 0) throw new Error("Dashboard update script missing");
   vm.runInContext(html.slice(start, end), context);
-  vm.runInContext(html.slice(html.indexOf("    function renderEfficiency("), html.indexOf("    function updateTelemetryUi(")), context);
+  vm.runInContext(html.slice(html.indexOf("    function renderPlatformUsage("), html.indexOf("    function updateTelemetryUi(")), context);
   return { context, elements, storage, run: (code: string) => vm.runInContext(code, context) };
 }
 describe("Dashboard efficiency", () => {
+  it("labels Standard estimates, partial turns and true zeroes without using untrusted markup", () => {
+    const ui = dashboard();
+    ui.context.usage = { eventWindow: 2, rows: [
+      { platform: "<b>Codex</b>", source: "codex", provider: "openai", records: 1,
+        tokens: 120, tokenRecords: 1, partialRecords: 1, standardCredits: 0.05, standardRecords: 1 },
+      { platform: "Trae", source: "proxy", provider: "test", records: 1, credits: 0, creditRecords: 1, creditUnit: "plan" },
+    ] };
+    ui.run("renderPlatformUsage(usage, 'en')");
+    const rows = ui.elements.get("platformRows").children;
+    expect(rows[0].children[0].textContent).toBe("<b>Codex</b>");
+    expect(rows[0].children[4].textContent).toContain("0.05 · estimate Standard");
+    expect(rows[0].children[6].textContent).toContain("partial");
+    expect(rows[1].children[3].textContent).toBe("—");
+    expect(rows[1].children[4].textContent).toBe("0 plan (1/1)");
+    ui.run("renderPlatformUsage(null, 'pt')");
+    expect(ui.elements.get("platformUsage").hidden).toBe(true);
+  });
   it("shows the latest signed differences, distinguishes scope and clears stale numbers", () => {
     const ui = dashboard();
     const value = (id: string) => ui.elements.get(id).textContent;

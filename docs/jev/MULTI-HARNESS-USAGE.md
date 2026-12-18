@@ -1,16 +1,15 @@
-# Measured usage across harnesses (0.2.11)
+# Measured usage across harnesses
 
 Jev measures its own calls in every MCP/CLI integration. Main-agent consumption
-requires usage reported by the agent/provider: MCP cannot observe private client
-inference. This feature provides shared import, comparison and optional proxy
-collection, not automatic access to every editor's internal sessions.
+requires counters from the host or provider. MCP alone cannot observe private
+client inference.
 
 ## Supported data routes
 
 | Client | Implemented route | External setup required |
 | --- | --- | --- |
-| Codex | Existing local rollout discovery/import | Equivalent completed runs and validation receipts |
-| Antigravity | Common SDK/export bridge; Gemini adapter; configurable endpoint proxy | SDK hook/export wiring; IDE history is not automatically read |
+| Codex | Stop hook, optional active-turn snapshot and completed rollout import | Register the hook or opt in to active snapshots |
+| Antigravity | SDK turn adapter, Gemini bridge or configurable endpoint proxy | Connect SDK completion or provider usage. IDE history is not read |
 | Cursor | Exported `cursor-event` adapter; common bridge/proxy | API access, stable request IDs, conversation/task filtering and all pages; no undocumented CSV parser |
 | TRAE | Common export bridge/provider proxy | Actual reported usage source or configurable BYOK endpoint; no private log parser |
 | VS Code/extensions | Library/MCP/CLI bridge and provider proxy | Wire provider completion hook; text-only APIs cannot supply measured usage |
@@ -20,6 +19,104 @@ Native editor smoke tests were not run. Tests cover exports, normalization,
 CLI/MCP entry points and local HTTP JSON/SSE forwarding. Closed services without
 exports/configurable endpoints remain unknown. Quota percentages, tokenizers and
 nominal price tables are not converted into measured tokens or bills.
+
+## Automatic collection
+
+After upgrading, restart Jev in each client. MCP tool calls record Jev counters
+automatically. Set `JEV_CLIENT_PLATFORM` in an individual server's environment
+if its client name is ambiguous. Main-agent counters require one of the routes
+below. Use the same local telemetry file for all clients you want to monitor
+(default `~/.jev-dev/telemetry.jsonl`, override `JEV_TELEMETRY_FILE`).
+
+Check **Usage by agent** or `jev-dev dashboard --json` → `platformUsage.rows`.
+The last 1,000 telemetry events are grouped by client, source, provider and
+credit unit. A dash or null means unknown. Zero is a reported value. Sources
+can overlap, so avoid adding SDK, proxy and Codex rows together. The capture
+command stores counters and a hash of the request identity locally. It makes
+no model call and discards transcript text, paths and raw request IDs.
+These observations alone cannot establish savings or replace a paired run.
+
+### Codex
+
+Merge this entry into the existing [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+configuration in `$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`).
+Use a trusted installed executable on the hook's PATH, enable hooks and review
+the command in Codex. The user-level hook applies to every turn where enabled.
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "jev-dev efficiency capture" }] }
+    ]
+  }
+}
+```
+
+The hook reads only the referenced local rollout under the Codex sessions
+directory and checks the session and turn IDs. Each turn uses a difference of
+cumulative counters, counting cached input and reasoning only once. A Stop
+before `task_complete` remains partial. For an in-progress view, set
+`JEV_CODEX_USAGE=1` in the Jev process. Where Codex also supplies
+`CODEX_THREAD_ID`, MCP context ranking and `context rank --json` can return
+`efficiencyReport.agentUsage`. The newest observation replaces earlier ones
+for that turn in the dashboard. Missing or inconsistent counters are rejected.
+
+`standardCredits` uses [Codex Standard rates](https://learn.chatgpt.com/docs/pricing)
+as of 2026-12-18 for recognized models. It estimates uncached input, cached
+input and output separately. Speed, plan and billing adjustments can change
+actual charges. Balances and rate limits never count as debits.
+
+### SDKs and completion hooks
+
+Send one JSON event on stdin to `jev-dev efficiency capture --platform NAME`
+after the final response. Keep a stable unique ID per request or SDK turn,
+including separate attempts. Repeated events with the same ID, source, client
+and provider replace earlier observations. Optional `costUsd` and
+`credits` must come from explicit charges. Example payload for an extension
+that receives both counters and credits from its provider
+
+```json
+{"requestId":"call-42","provider":"example","format":"openai-responses","usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120},"credits":{"unit":"request-credit","amount":0.5}}
+```
+
+For the [Antigravity SDK](https://antigravity.google/docs/sdk/observability/),
+call this function once after consuming the response stream. Supply your
+application's unique turn ID. The SDK reports usage for the whole turn.
+
+```python
+import json
+import subprocess
+
+def capture_turn(response, turn_id):
+    usage = response.usage_metadata
+    fields = ("prompt_token_count", "cached_content_token_count",
+              "candidates_token_count", "thoughts_token_count", "total_token_count")
+    event = dict(requestId=turn_id, provider="google", format="antigravity-sdk",
+                 usage={k: getattr(usage, k, None) for k in fields} if usage else None)
+    subprocess.run(["jev-dev", "efficiency", "capture", "--platform", "Antigravity"],
+                   input=json.dumps(event), text=True, capture_output=True, check=True)
+```
+
+The [IDE hook contract](https://antigravity.google/docs/hooks/) does not
+guarantee these SDK counters. Keep usage unknown if only transcript text or
+an account balance is available.
+
+### TRAE and other clients with a configurable provider
+
+For a client that permits a custom API endpoint, run the following with your
+approved provider origin. Point the client at `http://127.0.0.1:8790` and keep
+the original API path. The proxy forwards the client's requests and credentials
+to that provider. Keep it running while the client uses the endpoint.
+
+```sh
+jev-dev proxy generic --platform Trae --port 8790 --upstream https://your-provider.example --no-routing
+```
+
+The proxy observes supported JSON/SSE usage automatically without a comparison
+manifest. Enable usage in the client if required. It accepts the bridge's
+`usage.credits` object with `unit` and `amount` when supplied. Many providers
+omit it. Closed endpoints without usage events can show Jev calls only.
 
 ## Common export contract
 
@@ -63,6 +160,7 @@ Usage formats:
 - `gemini`: REST `usageMetadata` in camelCase. Total includes thinking;
   contradictory totals or nonzero tool-use prompt counters require an explicit
   normalized breakdown. Map SDK snake_case fields explicitly.
+- `antigravity-sdk`: final turn `usage_metadata` in snake_case.
 - `cursor-event`: one exported usage event; input adds uncached/read/write
   counters. `chargedCents` is the reported USD charge; nominal `totalCents` and
   request credits are not substituted. Missing token usage is unknown.

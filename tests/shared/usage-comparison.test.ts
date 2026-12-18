@@ -5,6 +5,9 @@ import path from "node:path";
 import { compareCodexRuns, importCodexUsage, listCodexUsage } from "../../src/shared/usage-comparison.js";
 import { beginMeasurement, finishMeasurement, withMeasurementRun } from "../../src/shared/measurement-ledger.js";
 import { SafeJevClient, noul } from "../../src/shared/typesafe-client.js";
+import { activeCodexUsage, parseAgentCapture } from "../../src/shared/agent-collection.js";
+import { getTelemetrySummary, recordTelemetryEvent, TelemetryCollector } from "../../src/shared/telemetry.js";
+import { buildContextEfficiencyReport } from "../../src/shared/efficiency.js";
 import { createCli } from "../../src/cli/index.js";
 import * as updates from "../../src/shared/update-checker.js";
 import { createMcpServer } from "../../src/mcp/server.js";
@@ -89,6 +92,7 @@ describe("Observed Codex usage comparison", () => {
     const response = await handler({ method: "tools/call", params: { name: "jev_compare_usage", arguments: { manifestPath: file } } });
     expect(response.isError).not.toBe(true);
     expect(JSON.parse(response.content[0].text)).toMatchObject({ agentTokenDelta: 440, pipelineTokenDelta: 440 });
+    expect(getTelemetrySummary().platformUsage.rows).toEqual([]);
   });
   it("discovers local intervals by repository without showing chat content", () => {
     const file = write("rollout-2026-09-30.jsonl", rollout("local").replace('"git":', `"cwd":${JSON.stringify(dir)},"git":`));
@@ -220,6 +224,53 @@ describe("Observed Codex usage comparison", () => {
     expect(() => compareCodexRuns(file)).toThrow(/reset/);
     write("jev.jsonl", "PRIVATE MALFORMED INPUT");
     expect(() => compareCodexRuns(file)).toThrow("Invalid JSON in rollout line 1");
+  });
+});
+
+describe("Automatic Codex collection", () => {
+  it("uses one active turn delta, then replaces it with the Stop observation without retaining a transcript", () => {
+    const session = "01a28905-fa00-7000-8000-000000000001";
+    vi.stubEnv("CODEX_HOME", dir);
+    vi.stubEnv("CODEX_THREAD_ID", session);
+    vi.stubEnv("JEV_CODEX_USAGE", "");
+    const folder = path.join("sessions", "2026", "12", "18");
+    fs.mkdirSync(path.join(dir, folder), { recursive: true });
+    const name = path.join(folder, `rollout-test-${session}.jsonl`);
+    const first = rollout(session, 100, 10);
+    const current = rollout(session, 1100, 110, { model: "gpt-6.3-astra", complete: false })
+      .split("\n").slice(1).join("\n").replaceAll('"turn"', '"active"');
+    const file = write(name, first + "\n" + current);
+    expect(activeCodexUsage("Codex")).toBeUndefined();
+    vi.stubEnv("JEV_CODEX_USAGE", "1");
+    expect(activeCodexUsage("Trae")).toBeUndefined();
+    const sample = activeCodexUsage("Codex")!;
+    expect(sample).toMatchObject({ complete: false, usage: { totalTokens: 1100, cachedInputTokens: 500 },
+      standardCredits: 0.205, credits: null });
+    const report = buildContextEfficiencyReport(new TelemetryCollector().getMetrics(), sample);
+    expect(report.summaryMessage).toContain("turno parcial");
+    expect(report.summaryMessage).toContain("Standard de 0.205");
+    expect(report.agentUsage).not.toHaveProperty("key");
+    expect(report.savingsStatus).toBe("not_measured");
+    expect(() => importCodexUsage(file, "active")).toThrow("Incomplete");
+    recordTelemetryEvent({ type: "agent_usage", latencyMs: 0, agentUsage: sample, platform: "Codex" });
+    fs.appendFileSync(file, "\n" + JSON.stringify(event("event_msg", { type: "task_complete", turn_id: "active" })));
+    const stop = { hook_event_name: "Stop", session_id: session, turn_id: "active",
+      transcript_path: file, last_assistant_message: "PRIVATE" };
+    const final = parseAgentCapture(stop);
+    expect(final.sample.complete).toBe(true);
+    expect(final.sample.key).toBe(sample.key);
+    expect(activeCodexUsage("Codex")).toBeUndefined();
+    recordTelemetryEvent({ type: "agent_usage", latencyMs: 0, agentUsage: final.sample, platform: final.platform });
+    expect(getTelemetrySummary().platformUsage.rows).toMatchObject([
+      { platform: "Codex", source: "codex", records: 1, partialRecords: 0, tokens: 1100, standardCredits: 0.205, credits: null },
+    ]);
+    const saved = fs.readFileSync(process.env.JEV_TELEMETRY_FILE!, "utf8");
+    for (const value of [session, "PRIVATE", "rollout-test", "turn_id"]) expect(saved).not.toContain(value);
+    expect(() => parseAgentCapture({ ...stop, session_id: "unrelated" })).toThrow();
+    expect(() => parseAgentCapture({ ...stop, transcript_path: write("rollout-outside.jsonl", first) })).toThrow();
+    expect(parseAgentCapture({ ...stop, turn_id: "turn" }).sample.standardCredits).toBeNull();
+    write(name, first + "\n" + current.replaceAll('"cached_input_tokens":550', '"cached_input_tokens":1090'));
+    expect(() => parseAgentCapture(stop)).toThrow(/interval unavailable/);
   });
 });
 

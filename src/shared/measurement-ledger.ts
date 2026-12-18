@@ -8,6 +8,10 @@ import type { DecisionUsage } from "./typesafe-client.js";
 
 const context = new AsyncLocalStorage<{ runId?: string; collector?: TelemetryCollector }>();
 
+export function currentDecisionMetrics() {
+  return context.getStore()?.collector?.getMetrics();
+}
+
 export function measurementPath(runId: string): string {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(runId)) throw new Error("Invalid measurement run ID");
   const dir = process.env.JEV_MEASUREMENT_DIR || path.join(os.homedir(), ".jev-dev", "measurements");

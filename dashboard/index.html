@@ -174,6 +174,16 @@
       </div>
 
       <p id="measuredUsage" class="text-xs text-slate-400">Reported context-rank usage: not informed.</p>
+      <section id="platformUsage" hidden class="border border-slate-800 bg-slate-900/90 rounded-2xl p-5 space-y-3">
+        <h3 id="platformUsageTitle" class="text-sm font-bold text-white">Usage by agent</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left text-slate-300 whitespace-nowrap">
+            <thead class="text-slate-400 border-b border-slate-700"><tr id="platformHeaders"></tr></thead>
+            <tbody id="platformRows" class="divide-y divide-slate-800"></tbody>
+          </table>
+        </div>
+        <p id="platformUsageNote" class="text-xs text-slate-400"></p>
+      </section>
       <div class="border border-slate-800 bg-slate-900/90 rounded-2xl p-5 space-y-2">
         <h3 class="text-sm font-bold text-white" id="comparisonTitle">Measured task comparison</h3>
         <pre id="measuredComparison" class="whitespace-pre-wrap text-xs text-slate-300">No paired execution imported. Savings are not measured.</pre>
@@ -661,6 +671,48 @@
     let currentSummary = null;
     let eventsList = [];
 
+    function renderPlatformUsage(usage, lang) {
+      const panel = document.getElementById('platformUsage');
+      panel.hidden = !usage?.rows?.length;
+      if (panel.hidden) return;
+      const pt = lang === 'pt';
+      const format = value => value.toLocaleString(pt ? 'pt-BR' : 'en-US', { maximumFractionDigits: 10 });
+      const headers = pt
+        ? ['Agente', 'Fonte', 'Provedor', 'Tokens', 'Créditos', 'Custo (US$)', 'Cobertura']
+        : ['Agent', 'Source', 'Provider', 'Tokens', 'Credits', 'Cost (USD)', 'Coverage'];
+      function cell(tag, text) {
+        const el = document.createElement(tag);
+        el.className = 'py-2 pr-4 tabular-nums';
+        el.textContent = text;
+        return el;
+      }
+      const estimate = pt ? 'estimativa' : 'estimate';
+      const rows = usage.rows.map(row => {
+        const tr = document.createElement('tr');
+        const credits = row.credits != null ? `${format(row.credits)} ${row.creditUnit} (${row.creditRecords}/${row.records})`
+          : row.standardCredits != null ? `${format(row.standardCredits)} · ${estimate} Standard (${row.standardRecords}/${row.records})` : '—';
+        const count = row.source === 'jev' ? row.calls : row.records;
+        const costs = [];
+        if (row.costUsd != null) costs.push(`${format(row.costUsd)} (${row.costRecords}/${count})`);
+        if (row.estimatedCostUsd != null) costs.push(`${format(row.estimatedCostUsd)} · ${estimate} (${row.estimatedRequests}/${count})`);
+        const covered = row.source === 'jev'
+          ? `${row.validated}/${row.calls} ${pt ? 'chamadas validadas' : 'validated calls'}`
+          : `${row.tokenRecords}/${row.records} ${pt ? 'registros com tokens' : 'records with tokens'}`;
+        const partial = row.partialRecords ? ` · ${row.partialRecords} ${pt ? 'parciais' : 'partial'}` : '';
+        const source = row.source === 'jev' ? 'Jev' : `${pt ? 'Agente' : 'Agent'} · ${row.source}`;
+        const cells = [row.platform, source, row.provider, row.tokens == null ? '—' : format(row.tokens),
+          credits, costs.join(' + ') || '—', covered + partial];
+        tr.append(...cells.map(text => cell('td', text)));
+        return tr;
+      });
+      document.getElementById('platformUsageTitle').textContent = pt ? 'Consumo por agente' : 'Usage by agent';
+      document.getElementById('platformHeaders').replaceChildren(...headers.map(text => cell('th', text)));
+      document.getElementById('platformRows').replaceChildren(...rows);
+      document.getElementById('platformUsageNote').textContent = pt
+        ? `Últimos ${usage.eventWindow} eventos. Subtotais por fonte. Fontes do agente podem se sobrepor. O traço indica dado indisponível. Créditos Standard usam a tabela de referência de 18/12/2026.`
+        : `Latest ${usage.eventWindow} events. Subtotals by source. Agent sources may overlap. A dash means unavailable. Standard credits use the Dec 18, 2026 reference rates.`;
+    }
+
     function renderEfficiency(summary, lang) {
       const pt = lang === 'pt';
       const pair = summary.latestComparison;
@@ -718,6 +770,7 @@
           if (totalEl) totalEl.innerText = summary.totalEvents;
 
           renderEfficiency(summary, currentLang);
+          renderPlatformUsage(summary.platformUsage, currentLang);
           const comparisonTitle = document.getElementById('comparisonTitle');
           if (comparisonTitle) comparisonTitle.innerText = currentLang === 'pt' ? 'Comparação medida por tarefa' : 'Measured task comparison';
           const comparisonEl = document.getElementById('measuredComparison');
@@ -915,7 +968,12 @@
           </div>
         `;
 
-        if (e.type === 'usage_comparison') {
+        if (e.type === 'agent_usage') {
+          typeBadge = '<span class="text-cyan-300">AGENT_USAGE</span>';
+          detail = escapeHtml(e.agentUsage?.source || '');
+          outcome = escapeHtml(String(e.agentUsage?.usage?.totalTokens ?? '—')) + ' tokens';
+          statusBadge = e.agentUsage?.complete ? 'CAPTURED' : 'PARTIAL';
+        } else if (e.type === 'usage_comparison') {
           typeBadge = '<span class="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400">USAGE_COMPARISON</span>';
           const comparedHarness = e.comparison?.baseline?.runs?.[0]?.harness;
           detail = `<span class="text-slate-300">${escapeHtml(e.comparison?.taskId || '')}${comparedHarness ? ` (${escapeHtml(comparedHarness)})` : ''}</span>`;

@@ -1,6 +1,7 @@
 export type ProxyAgentTarget = "codex" | "claude" | "opencode" | "gemini" | "generic";
 
 export interface ProxyOptions {
+  platform?: string;
   port?: number;
   target?: ProxyAgentTarget;
   upstreamBaseUrl?: string;

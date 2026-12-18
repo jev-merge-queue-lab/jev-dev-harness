@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { normalizeAgentUsage, importAgentUsage, exportAgentUsage, parseAgentUsage } from "../../src/shared/agent-usage.js";
 import { compareUsageRuns } from "../../src/shared/usage-comparison.js";
+import { parseAgentCapture } from "../../src/shared/agent-collection.js";
+import { recordTelemetryEvent, getTelemetrySummary, TelemetryCollector } from "../../src/shared/telemetry.js";
 import { createCli } from "../../src/cli/index.js";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -34,6 +36,32 @@ function pair(harness: string) {
   return { manifest, file: write("comparison.json", manifest) };
 }
 describe("Provider usage normalization", () => {
+  it("normalizes Antigravity SDK turn counters and keeps repeated observations out of totals", () => {
+    const raw = { provider: "google", requestId: "private-request", format: "antigravity-sdk", usage: {
+      prompt_token_count: 100, cached_content_token_count: 80, candidates_token_count: 12,
+      thoughts_token_count: 8, total_token_count: 120, text: "PRIVATE",
+    }, credits: { unit: "plan-a", amount: 0.25 } };
+    const { sample } = parseAgentCapture(raw, "Antigravity");
+    expect(sample.usage).toMatchObject({ inputTokens: 100, cachedInputTokens: 80, outputTokens: 20, totalTokens: 120 });
+    expect(JSON.stringify(sample)).not.toMatch(/PRIVATE|private-request/);
+    for (const platform of ["Antigravity", "Antigravity", "Trae"]) {
+      recordTelemetryEvent({ type: "agent_usage", latencyMs: 0, agentUsage: sample, platform });
+    }
+    const decisions = new TelemetryCollector();
+    decisions.newModelCalls = 1;
+    decisions.recordResponse({ inputTokens: 12, outputTokens: 3, costUsd: 0 });
+    recordTelemetryEvent({ type: "guard_check", category: "network", allowed: true, command: "test",
+      riskLevel: "low", platform: "Trae", latencyMs: 25, decisionMetrics: decisions.getMetrics() });
+    const summary = getTelemetrySummary();
+    expect(summary.platformUsage.rows).toMatchObject([
+      { platform: "Trae", source: "jev", calls: 1, tokens: 15, costUsd: 0, credits: null },
+      { platform: "Trae", source: "hook", tokens: 120, credits: 0.25, creditUnit: "plan-a" },
+      { platform: "Antigravity", source: "hook", tokens: 120, credits: 0.25, creditUnit: "plan-a" },
+    ]);
+    expect(summary.avgLatencyMs).toBe(25);
+    expect(summary.totalTokensSaved).toBeNull();
+    expect(() => parseAgentCapture({ ...raw, usage: { ...raw.usage, total_token_count: 110 } }, "Antigravity")).toThrow();
+  });
   it("keeps OpenAI cache and reasoning inside primary counters", () => {
     expect(normalizeAgentUsage("openai-responses", { input_tokens: 100, output_tokens: 20, total_tokens: 120,
       input_tokens_details: { cached_tokens: 80 }, output_tokens_details: { reasoning_tokens: 10 } })).toMatchObject({ totalTokens: 120, cachedInputTokens: 80, reasoningOutputTokens: 10 });

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { getTelemetrySummary } from "../../src/shared/telemetry.js";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -31,6 +32,39 @@ describe("Provider response observation", () => {
       const observer = new ResponseUsageObserver(false);
       observer.push(new TextEncoder().encode(JSON.stringify(payload)));
       expect(observer.finish().usage.totalTokens).toBe(40);
+    }
+  });
+  it.each([true, false])("collects proxy usage for a host without an export manifest (stream=%s)", async streaming => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jev-agent-proxy-"));
+    const telemetry = path.join(dir, "telemetry.jsonl");
+    vi.stubEnv("JEV_TELEMETRY_FILE", telemetry);
+    const json = JSON.stringify({ model: "actual-model", content: "PRIVATE",
+      usage: { prompt_tokens: 60, completion_tokens: 5, total_tokens: 65, credits: { amount: 0.2, unit: "plan" } } });
+    const payload = streaming ? `data: ${json}\n\ndata: ${json}\n\ndata: [DONE]\n\n` : json;
+    const upstream = http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { "content-type": streaming ? "text/event-stream" : "application/json" });
+      res.end(payload);
+    });
+    await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+    let proxy: Awaited<ReturnType<typeof startProxyServer>> | undefined;
+    try {
+      proxy = await startProxyServer({ port: 0, platform: "Trae", quiet: true, routing: false,
+        upstreamBaseUrl: `http://127.0.0.1:${(upstream.address() as { port: number }).port}` });
+      const response = await fetch(`http://127.0.0.1:${proxy.port}/v1/chat/completions`, {
+        method: "POST", body: JSON.stringify({ model: "alias", messages: [{ content: "PRIVATE" }] }),
+      });
+      expect(await response.text()).toBe(payload);
+      expect(getTelemetrySummary().platformUsage.rows).toMatchObject([
+        { platform: "Trae", source: "jev", calls: 0, tokens: 0 },
+        { platform: "Trae", source: "proxy", tokens: 65, records: 1, credits: 0.2, creditUnit: "plan" },
+      ]);
+      expect(fs.readFileSync(telemetry, "utf8")).not.toContain("PRIVATE");
+    } finally {
+      vi.unstubAllEnvs();
+      await proxy?.close();
+      await new Promise<void>(resolve => upstream.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
   it("marks a stream that changes response model as ambiguous", () => {

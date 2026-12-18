@@ -582,9 +582,16 @@ returns `efficiencyReport` with `--json`. No additional inference is required.
 
 ### 🌐 Live Telemetry Web Dashboard (`jev-dev dashboard`)
 
+**Usage by agent** groups Jev calls by client automatically. To include the
+host agent, [connect its usage source once](docs/jev/MULTI-HARNESS-USAGE.md#automatic-collection).
+Codex supports a Stop hook, SDK clients can pipe completion counters to
+`jev-dev efficiency capture`, and clients with configurable endpoints can use
+the local proxy. Check `platformUsage` with `jev-dev dashboard --json`.
+The dashboard separates reported credits, Standard estimates and missing data.
+
 For measured comparisons of actual Codex task runs, use `jev-dev efficiency list`
 and `jev-dev efficiency compare --manifest comparison.json`, or MCP
-`jev_compare_usage`. Collection of additional Jev usage is opt-in by run ID.
+`jev_compare_usage`. A complete comparison ledger requires an explicit run ID.
 See the [measured usage workflow](docs/jev/MEASURED-USAGE.md); valid baselines and
 validation receipts are required. Costs and net usage stay unknown without full
 coverage. Original ranking reports do not claim per-task savings automatically.

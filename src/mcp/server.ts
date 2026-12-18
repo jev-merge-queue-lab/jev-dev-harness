@@ -18,6 +18,7 @@ import { createUpdateNotifier } from "../shared/update-checker.js";
 import { compareUsageRuns, importCodexUsage } from "../shared/usage-comparison.js";
 import { importAgentUsage } from "../shared/agent-usage.js";
 import { withMeasurementRun } from "../shared/measurement-ledger.js";
+import { activeCodexUsage } from "../shared/agent-collection.js";
 
 export const TOOLS: Tool[] = [
   {
@@ -224,6 +225,7 @@ export function createMcpServer(): Server {
     });
 
     const usage = new TelemetryCollector();
+    const agentUsage = name === "jev_rank_context" ? activeCodexUsage(clientPlatform) : undefined;
     const response = await withMeasurementRun(args.measurementRunId === undefined ? undefined : String(args.measurementRunId), async () => {
     try {
       switch (name) {
@@ -264,6 +266,7 @@ export function createMcpServer(): Server {
             type: "context_rank",
             provider: result.metrics.provider,
             decisionMetrics: result.metrics,
+            agentUsage,
             task,
             initialCandidates,
             selectedFiles: selectedCount,
@@ -274,7 +277,7 @@ export function createMcpServer(): Server {
 
           const responseWithEfficiency = {
             ...result,
-            efficiencyReport: buildContextEfficiencyReport(result.metrics),
+            efficiencyReport: buildContextEfficiencyReport(result.metrics, agentUsage),
           };
 
           return {
@@ -298,6 +301,7 @@ export function createMcpServer(): Server {
             tools,
             top,
             threshold,
+            platform: clientPlatform,
           });
 
           const responseWithEfficiency = {

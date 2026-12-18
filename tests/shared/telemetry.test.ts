@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { withMeasurementRun, startUsageMeasurement } from "../../src/shared/measurement-ledger.js";
 import {
+  TelemetryCollector,
   recordTelemetryEvent,
   getTelemetryEvents,
   getTelemetrySummary,
@@ -73,6 +75,22 @@ describe("Telemetry Module", () => {
     expect(summary.totalTokensSaved).toBeNull();
     expect(summary.estimatedDollarsSaved).toBeNull();
     expect(summary.byType.lint_semantic).toBe(0);
+  });
+
+  it("keeps concurrent clients' validated Jev calls separate without a comparison ledger", async () => {
+    await Promise.all(["Trae", "Antigravity"].map((platform, index) => withMeasurementRun(undefined, async () => {
+      const finish = startUsageMeasurement("typesafe", "jev-1.16.0")!;
+      await Promise.resolve();
+      finish({ inputTokens: 10 + index, outputTokens: 2 });
+      recordTelemetryEvent({ type: "guard_check", command: "git status", category: "read-only",
+        allowed: true, riskLevel: "low", platform, latencyMs: 5 });
+    }, new TelemetryCollector())));
+    const rows = getTelemetrySummary().platformUsage.rows;
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ platform: "Trae", source: "jev", tokens: 12, calls: 1, validated: 1 }),
+      expect.objectContaining({ platform: "Antigravity", source: "jev", tokens: 13, calls: 1, validated: 1 }),
+    ]));
   });
 
   it("records guard_check events for allowed and blocked commands", () => {

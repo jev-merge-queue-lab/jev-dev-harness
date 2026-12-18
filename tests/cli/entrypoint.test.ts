@@ -42,6 +42,25 @@ describe("CLI entry points", () => {
     expect(result.stdout.match(/^Usage: jev-dev\b/gm) ?? []).toHaveLength(1);
   }
 
+  it("consumes hook stdin without printing or persisting private payload fields", () => {
+    const telemetry = path.join(temp, "observations.jsonl");
+    const capture = (input: string) => spawnSync(process.execPath, ["bin/jev-dev.js", "efficiency", "capture", "--platform", "Trae"], {
+      cwd: temp, env: { ...process.env, JEV_TELEMETRY_FILE: telemetry }, input, encoding: "utf8", timeout: 15000,
+    });
+    const result = capture(JSON.stringify({ requestId: "PRIVATE-id", provider: "example", format: "normalized",
+      usage: { totalTokens: 42 }, prompt: "PRIVATE", credits: { unit: "plan", amount: 0 } }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("{}");
+    const saved = fs.readFileSync(telemetry, "utf8");
+    expect(saved).not.toContain("PRIVATE");
+    expect(JSON.parse(saved)).toMatchObject({ platform: "Trae", type: "agent_usage",
+      agentUsage: { usage: { totalTokens: 42 }, credits: { amount: 0 } } });
+    const invalid = capture("PRIVATE-invalid");
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).not.toContain("PRIVATE");
+    expect(fs.readFileSync(telemetry, "utf8")).toBe(saved);
+  });
+
   it("prints help once through the package binary and the compiled entry", () => {
     expectHelp(["bin/jev-dev.js"]);
     expectHelp(["dist/cli/index.js"]);

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { roundUsd } from "./efficiency.js";
+import { roundUsageAmount, roundUsd } from "./efficiency.js";
 
-export type AgentUsageFormat = "normalized" | "openai-chat" | "openai-responses" | "anthropic" | "gemini" | "cursor-event";
+export type AgentUsageFormat = "normalized" | "openai-chat" | "openai-responses" | "anthropic" | "gemini" | "antigravity-sdk" | "cursor-event";
 export interface AgentTokenUsage {
   inputTokens: number | null;
   outputTokens: number | null;
@@ -47,7 +47,7 @@ export function zeroAgentUsage(): AgentTokenUsage {
 
 /** Normalize reported usage, never count text or infer a bill from model prices. */
 export function normalizeAgentUsage(format: AgentUsageFormat, value: unknown): AgentTokenUsage {
-  if (!["normalized", "openai-chat", "openai-responses", "anthropic", "gemini", "cursor-event"].includes(format)) throw new Error("Unsupported usage format");
+  if (!["normalized", "openai-chat", "openai-responses", "anthropic", "gemini", "antigravity-sdk", "cursor-event"].includes(format)) throw new Error("Unsupported usage format");
   if (value === null) return unknownAgentUsage();
   const raw = obj(value);
   const result = unknownAgentUsage();
@@ -73,6 +73,12 @@ export function normalizeAgentUsage(format: AgentUsageFormat, value: unknown): A
       result.inputTokens = sum([counter(raw.input_tokens), result.cachedInputTokens, result.cacheWriteInputTokens]);
       result.outputTokens = counter(raw.output_tokens);
       break;
+    case "antigravity-sdk":
+      return normalizeAgentUsage("gemini", {
+        promptTokenCount: raw.prompt_token_count, cachedContentTokenCount: raw.cached_content_token_count,
+        candidatesTokenCount: raw.candidates_token_count, thoughtsTokenCount: raw.thoughts_token_count,
+        totalTokenCount: raw.total_token_count,
+      });
     case "gemini":
       result.inputTokens = counter(raw.promptTokenCount);
       result.totalTokens = counter(raw.totalTokenCount);
@@ -84,7 +90,7 @@ export function normalizeAgentUsage(format: AgentUsageFormat, value: unknown): A
       if (raw.toolUsePromptTokenCount !== undefined && counter(raw.toolUsePromptTokenCount)! > 0) {
         throw new Error("Gemini tool-use input accounting requires an explicit normalized breakdown");
       }
-      if (raw.candidatesTokenCount !== undefined && result.outputTokens !== null) {
+      if (raw.candidatesTokenCount != null && result.outputTokens !== null) {
         const candidates = counter(raw.candidatesTokenCount)!;
         if (candidates > result.outputTokens || (result.reasoningOutputTokens !== null
           && candidates + result.reasoningOutputTokens !== result.outputTokens)) throw new Error("Inconsistent Gemini usage");
@@ -118,6 +124,50 @@ function cost(value: unknown): number | null {
   return value;
 }
 
+export interface AgentCredits {
+  provider: string;
+  unit: string;
+  amount: number;
+}
+
+export function parseCredits(value: unknown, provider: string): AgentCredits | null {
+  if (value == null) return null;
+  const { unit, amount } = obj(value);
+  if (typeof unit !== "string" || !/^[\w.-]{1,64}$/.test(unit)
+      || typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount > Number.MAX_SAFE_INTEGER) {
+    throw new Error("Invalid reported credits");
+  }
+  return { provider, unit, amount };
+}
+
+/** A subtotal across different credit systems or incomplete intervals is meaningless. */
+export function sumAgentCredits(values: (AgentCredits | null)[]): AgentCredits | null {
+  const first = values[0];
+  if (!first) return null;
+  let amount = 0;
+  for (const credits of values) {
+    if (!credits || credits.provider !== first.provider || credits.unit !== first.unit) return null;
+    amount += credits.amount;
+    if (amount > Number.MAX_SAFE_INTEGER) throw new Error("Reported credits overflow");
+  }
+  return { ...first, amount: roundUsageAmount(amount) };
+}
+
+/** Used by both single-response hooks and full interval exports. */
+export function parseUsageEvent(item: unknown, model?: string) {
+  const event = obj(item);
+  const requestId = label(event.requestId, "request ID");
+  const provider = label(event.provider, "provider");
+  const format = label(event.format, "usage format") as AgentUsageFormat;
+  if (model && event.model !== undefined && event.model !== model) throw new Error("Split runs with different models into separate intervals");
+  const cursor = format === "cursor-event" && event.usage != null ? obj(event.usage) : undefined;
+  if (model && cursor?.model !== undefined && cursor.model !== model) throw new Error("Cursor event model differs from interval model");
+  const usage = normalizeAgentUsage(format, event.usage);
+  const costUsd = cursor?.chargedCents != null ? cost(cursor.chargedCents)! / 100 : cost(event.costUsd);
+  return { requestId, provider, format: "normalized" as const, usage, costUsd,
+    credits: parseCredits(event.credits, provider) };
+}
+
 /** Bridge contract for hooks, IDE extensions, CLI exporters and BYOK clients. */
 export function parseAgentUsage(value: unknown) {
   const raw = obj(value);
@@ -133,30 +183,22 @@ export function parseAgentUsage(value: unknown) {
   let totals = zeroAgentUsage(), reportedTotals = zeroAgentUsage(), missingUsage = 0, costedRequests = 0;
   let reportedCostUsd: number | null = null;
   const events = raw.events.map(item => {
-    const event = obj(item);
-    const requestId = label(event.requestId, "request ID");
+    const event = parseUsageEvent(item, model);
+    const { requestId, usage, costUsd: reported } = event;
     if (seen.has(requestId)) throw new Error("Duplicate request ID; export one final usage record per request");
     seen.add(requestId);
-    if (event.model !== undefined && event.model !== model) throw new Error("Split runs with different models into separate intervals");
-    const provider = label(event.provider, "provider");
-    const format = label(event.format, "usage format") as AgentUsageFormat;
-    if (format === "cursor-event" && event.usage !== null && obj(event.usage).model !== undefined
-        && obj(event.usage).model !== model) throw new Error("Cursor event model differs from interval model");
-    const usage = normalizeAgentUsage(format, event.usage);
     totals = addAgentUsage(totals, usage);
     if (usage.totalTokens === null) missingUsage++;
     // Known reported totals are explicitly partial, never used as task totals.
     for (const key of Object.keys(reportedTotals) as Array<keyof AgentTokenUsage>) {
       reportedTotals[key] = sum([reportedTotals[key], usage[key] ?? 0]);
     }
-    const reported = format === "cursor-event" && event.usage !== null && obj(event.usage).chargedCents !== undefined
-      ? cost(obj(event.usage).chargedCents)! / 100 : cost(event.costUsd);
     if (reported !== null) {
       reportedCostUsd = roundUsd((reportedCostUsd ?? 0) + reported);
       if (!Number.isFinite(reportedCostUsd)) throw new Error("Reported cost overflow");
       costedRequests++;
     }
-    return { requestId, provider, format: "normalized" as const, usage, costUsd: reported };
+    return event;
   });
   const usage = raw.coverage === "complete" ? totals : unknownAgentUsage();
   return { schemaVersion: 1 as const, kind: "agent_usage" as const, status: "completed" as const,
@@ -165,6 +207,8 @@ export function parseAgentUsage(value: unknown) {
     model, effort: label(raw.effort, "reasoning configuration"), startedAt, endedAt,
     jevCallsObserved: raw.jevCallsObserved, includesJevUsage: false as const,
     coverage: raw.coverage, events, usage, reportedUsage: reportedTotals, missingUsage,
+    agentCredits: raw.coverage === "complete" ? sumAgentCredits(events.map(event => event.credits)) : null,
+    creditCoverage: { creditedRequests: events.filter(event => event.credits !== null).length, requests: events.length },
     costCoverage: { costedRequests, requests: events.length }, reportedCostUsd,
     verification: "reported_usage_not_independently_verified" };
 }

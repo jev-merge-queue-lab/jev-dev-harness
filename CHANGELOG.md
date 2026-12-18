@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.23 - 2026-12-18
+
+- Use Jev 1.16 for unpinned TypeSafe, OpenRouter and Vercel decisions. Keep explicit model choices and existing cache isolation.
+- Show per-tool MCP token coverage, separate native TypeSafe list-price estimates from reported charges, and track the original input of reused ranking decisions.
+- Compare explicitly reported agent credits in matching units. Dashboard cards display signed differences from the latest validated comparison, including increases and zeroes.
+- Group Jev usage by client and capture agent counters through a Codex Stop hook, SDK completion events or a configured proxy. Show coverage, partial turns and estimated Standard credits separately from reported charges.
+- Detect existing Jev clients on global npm installs and upgrades. Share agent discovery with setup, doctor and uninstall. Register Codex and Antigravity Stop hooks where supported. Review the new Codex hook in `/hooks`.
+- Restart MCP and dashboard processes after updating. Check application-specific thresholds before switching pinned models.
+
 ## 0.2.22 - 2026-12-06
 
 - Add cross-spawn ^7.1.2 as a direct dependency so consumers with a locked lockfile get the fixed version (CVE-2026-137199) when updating jev-dev-harness, instead of staying on the vulnerable 7.0.6 pinned transitively via @modelcontextprotocol/sdk.

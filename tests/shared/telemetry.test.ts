@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { withMeasurementRun, startUsageMeasurement } from "../../src/shared/measurement-ledger.js";
 import {
+  TelemetryCollector,
   recordTelemetryEvent,
   getTelemetryEvents,
   getTelemetrySummary,
@@ -73,6 +75,22 @@ describe("Telemetry Module", () => {
     expect(summary.totalTokensSaved).toBeNull();
     expect(summary.estimatedDollarsSaved).toBeNull();
     expect(summary.byType.lint_semantic).toBe(0);
+  });
+
+  it("keeps concurrent clients' validated Jev calls separate without a comparison ledger", async () => {
+    await Promise.all(["Trae", "Antigravity"].map((platform, index) => withMeasurementRun(undefined, async () => {
+      const finish = startUsageMeasurement("typesafe", "jev-1.16.0")!;
+      await Promise.resolve();
+      finish({ inputTokens: 10 + index, outputTokens: 2 });
+      recordTelemetryEvent({ type: "guard_check", command: "git status", category: "read-only",
+        allowed: true, riskLevel: "low", platform, latencyMs: 5 });
+    }, new TelemetryCollector())));
+    const rows = getTelemetrySummary().platformUsage.rows;
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ platform: "Trae", source: "jev", tokens: 12, calls: 1, validated: 1 }),
+      expect.objectContaining({ platform: "Antigravity", source: "jev", tokens: 13, calls: 1, validated: 1 }),
+    ]));
   });
 
   it("records guard_check events for allowed and blocked commands", () => {
@@ -177,14 +195,16 @@ describe("Telemetry Module", () => {
     };
     recordTelemetryEvent({ type: "context_rank", task: "Partial cost", initialCandidates: 10,
       selectedFiles: 2, reductionPct: 80, latencyMs: 10,
-      decisionMetrics: decisionMetrics as any });
+      decisionMetrics: { ...decisionMetrics, estimatedRequests: 1, estimatedCostUsd: 0.000001,
+        estimatedDiscountUsd: 0.000001 } as any });
     recordTelemetryEvent({ type: "context_rank", task: "Cached", initialCandidates: 10,
       selectedFiles: 2, reductionPct: 80, latencyMs: 10,
       decisionMetrics: { ...decisionMetrics, newModelCalls: 0, validatedResponses: 0,
         tokensSent: 0, tokensReceived: 0, reportedCostUsd: undefined, costedRequests: 0 } as any });
     expect(getTelemetrySummary().usage).toMatchObject({ newModelCalls: 2,
       validatedResponses: 2, inputTokens: 500, outputTokens: 30,
-      reportedCostUsd: 0.0001, costedRequests: 1, eventsWithUsage: 2 });
+      reportedCostUsd: 0.0001, costedRequests: 1, eventsWithUsage: 2, estimatedRequests: 1,
+      estimatedCostUsd: 0.000001, estimatedDiscountUsd: 0.000001 });
     let receivedEvent: TelemetryEvent | null = null;
     const listener = (event: TelemetryEvent) => {
       receivedEvent = event;

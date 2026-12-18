@@ -1,4 +1,4 @@
-import { buildContextEfficiencyReport, FACTUAL_EFFICIENCY_INSTRUCTION } from "../shared/efficiency.js";
+import { buildContextEfficiencyReport, buildModelUsageReport, FACTUAL_EFFICIENCY_INSTRUCTION } from "../shared/efficiency.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -12,14 +12,22 @@ import { rankTools } from "../tool-ranker/index.js";
 import { reviewPatchPipeline } from "../patch-reviewer/index.js";
 import { lintSemantic } from "../semantic-linter/index.js";
 import { guardCheck } from "../tool-guard/index.js";
-import { recordTelemetryEvent, detectPlatform } from "../shared/telemetry.js";
+import { recordTelemetryEvent, detectPlatform, TelemetryCollector } from "../shared/telemetry.js";
 import { getHarnessVersion } from "../shared/version.js";
 import { createUpdateNotifier } from "../shared/update-checker.js";
 import { compareUsageRuns, importCodexUsage } from "../shared/usage-comparison.js";
 import { importAgentUsage } from "../shared/agent-usage.js";
 import { withMeasurementRun } from "../shared/measurement-ledger.js";
+import { activeCodexUsage, parseAgentCapture } from "../shared/agent-collection.js";
 
 export const TOOLS: Tool[] = [
+  {
+    name: "jev_capture_codex_usage",
+    description: "For the Codex Stop hook only. Record local token counters for the matching session and turn without model calls.",
+    inputSchema: { type: "object", properties: {
+      session_id: { type: "string" }, turn_id: { type: "string" }, transcript_path: { type: "string" },
+    }, required: ["session_id", "turn_id", "transcript_path"], additionalProperties: false },
+  },
   {
     name: "jev_import_usage",
     description: "Read reported agent usage from an explicit export (any harness) or Codex rollout. No inference or file writes. Missing counters/costs stay unknown; source and coverage are returned.",
@@ -193,6 +201,7 @@ export const TOOLS: Tool[] = [
 ];
 
 for (const tool of TOOLS) {
+  if (tool.name === "jev_capture_codex_usage") continue;
   tool.inputSchema.properties = { ...tool.inputSchema.properties,
     measurementRunId: { type: "string", description: "Optional previously begun measurement run ID to record new model usage without prompts or credentials." } };
 }
@@ -223,6 +232,19 @@ export function createMcpServer(): Server {
       clientName: server.getClientVersion()?.name,
     });
 
+    if (name === "jev_capture_codex_usage") {
+      try {
+        if (clientPlatform !== "Codex" || process.env.JEV_CODEX_USAGE !== "1") throw new Error("Disabled");
+        const { platform, sample } = parseAgentCapture({ ...args, hook_event_name: "Stop" });
+        if (!recordTelemetryEvent({ type: "agent_usage", platform, agentUsage: sample,
+          provider: sample.provider, latencyMs: 0 })) throw new Error("Not recorded");
+        return { content: [{ type: "text", text: "{}" }] };
+      } catch {
+        return { isError: true, content: [{ type: "text", text: "Codex usage unavailable" }] };
+      }
+    }
+    const usage = new TelemetryCollector();
+    const agentUsage = name === "jev_rank_context" ? activeCodexUsage(clientPlatform) : undefined;
     const response = await withMeasurementRun(args.measurementRunId === undefined ? undefined : String(args.measurementRunId), async () => {
     try {
       switch (name) {
@@ -263,6 +285,7 @@ export function createMcpServer(): Server {
             type: "context_rank",
             provider: result.metrics.provider,
             decisionMetrics: result.metrics,
+            agentUsage,
             task,
             initialCandidates,
             selectedFiles: selectedCount,
@@ -273,7 +296,7 @@ export function createMcpServer(): Server {
 
           const responseWithEfficiency = {
             ...result,
-            efficiencyReport: buildContextEfficiencyReport(result.metrics),
+            efficiencyReport: buildContextEfficiencyReport(result.metrics, agentUsage),
           };
 
           return {
@@ -297,11 +320,13 @@ export function createMcpServer(): Server {
             tools,
             top,
             threshold,
+            platform: clientPlatform,
           });
 
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               initialToolsCount: result.metrics.initialTools,
               selectedToolsCount: result.selected.length,
               prunedToolsCount: result.pruned.length,
@@ -350,6 +375,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               status: result.allowed ? "ALLOWED" : (result.requiresConfirmation ? "CONFIRMATION_REQUIRED" : "BLOCKED"),
               fallbackUsed: result.fallbackUsed,
               category: result.category,
@@ -402,6 +428,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               fallbackUsed: result.fallbackUsed,
               diffAuditedIn: `${result.latencyMs}ms`,
               riskScore: `${result.riskScore}/100`,
@@ -448,6 +475,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               status: result.passed ? "PASSED" : "VIOLATIONS_FOUND",
               violationsCount: result.failedRules,
               latencyMs: result.latencyMs,
@@ -480,7 +508,7 @@ export function createMcpServer(): Server {
         ],
       };
     }
-    });
+    }, name === "jev_rank_context" ? undefined : usage);
     const update = await nextUpdateNotice();
     // Keep the tool's first JSON content block intact; display-only notice, no auto-update instructions.
     if (update) return { ...response, content: [...response.content, {

@@ -5,7 +5,6 @@ import {
   type SafeJevClient,
 } from "../shared/typesafe-client.js";
 import { JevCache } from "../shared/cache.js";
-import { roundUsd } from "../shared/efficiency.js";
 import type { TelemetryCollector } from "../shared/telemetry.js";
 import type {
   CandidateRole,
@@ -106,9 +105,14 @@ export async function executeStageC(
     );
 
     // 1. Check cache first
-    const cached = cacheable ? cache.get<JevJudgments>(cacheKey) : null;
+    const cached = cacheable ? cache.get<JevJudgments & { originalInputTokens?: number | null }>(cacheKey) : null;
     if (cached) {
       telemetry.cacheHits++;
+      const input = cached.originalInputTokens;
+      if (typeof input === "number" && Number.isSafeInteger(input) && input >= 0) {
+        telemetry.cachedInputTokens += input;
+        telemetry.cachedInputRequests++;
+      }
       trackJudgment(cached);
       return {
         candidate,
@@ -143,12 +147,7 @@ export async function executeStageC(
     });
 
     if (response.ok) {
-      telemetry.validatedResponses++;
-      telemetry.addTokens(response.inputTokens, response.outputTokens);
-      if (response.costUsd !== undefined) {
-        telemetry.reportedCostUsd = roundUsd(telemetry.reportedCostUsd + response.costUsd);
-        telemetry.costedRequests++;
-      }
+      telemetry.recordResponse(response);
 
       const answers = response.result.answers;
       const relevantNoul = answers.relevant_to_task?.noul;
@@ -186,7 +185,7 @@ export async function executeStageC(
       };
 
       // Cache judgment
-      if (cacheable) cache.set(cacheKey, judgments);
+      if (cacheable) cache.set(cacheKey, { ...judgments, originalInputTokens: response.inputTokens });
       trackJudgment(judgments);
 
       return {

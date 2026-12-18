@@ -1,4 +1,4 @@
-import { normalizeAgentUsage, unknownAgentUsage, type AgentTokenUsage, type AgentUsageFormat } from "../shared/agent-usage.js";
+import { normalizeAgentUsage, parseCredits, unknownAgentUsage, type AgentCredits, type AgentTokenUsage, type AgentUsageFormat } from "../shared/agent-usage.js";
 
 /** Observe final provider usage without modifying response bytes or retaining text. */
 export class ResponseUsageObserver {
@@ -46,7 +46,7 @@ export class ResponseUsageObserver {
       if (typeof usage.cost === "number" && Number.isFinite(usage.cost) && usage.cost >= 0) this.reportedCostUsd = usage.cost;
     }
   }
-  finish(): { usage: AgentTokenUsage; costUsd?: number; model?: string } {
+  finish(provider?: string): { usage: AgentTokenUsage; costUsd?: number; model?: string; credits?: AgentCredits | null } {
     this.buffer += this.decoder.decode();
     if (!this.valid) return { usage: unknownAgentUsage() };
     try {
@@ -54,7 +54,12 @@ export class ResponseUsageObserver {
       else if (this.buffer.trim()) this.observe(JSON.parse(this.buffer));
       this.buffer = "";
       if (!this.valid || !this.format || this.models.size > 1) return { usage: unknownAgentUsage() };
-      return { usage: normalizeAgentUsage(this.format, this.raw), costUsd: this.reportedCostUsd,
+      let credits: AgentCredits | null = null;
+      if (provider && this.raw.credits != null) {
+        try { credits = parseCredits(this.raw.credits, provider); }
+        catch { /* An unrecognized credit format does not invalidate provider token counts. */ }
+      }
+      return { usage: normalizeAgentUsage(this.format, this.raw), costUsd: this.reportedCostUsd, credits,
         model: [...this.models][0] };
     } catch { return { usage: unknownAgentUsage() }; }
   }

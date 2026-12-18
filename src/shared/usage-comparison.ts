@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { importAgentUsage, addAgentUsage, zeroAgentUsage } from "./agent-usage.js";
-import { roundUsd } from "./efficiency.js";
+import { importAgentUsage, addAgentUsage, sumAgentCredits, zeroAgentUsage } from "./agent-usage.js";
+import { roundUsageAmount, roundUsd } from "./efficiency.js";
 
 type JsonObject = Record<string, unknown>;
 const object = (value: unknown, label: string): JsonObject => {
@@ -69,6 +69,9 @@ function difference(end: CodexTokenUsage, start: CodexTokenUsage): CodexTokenUsa
   result.cacheWriteInputTokens = end.cacheWriteInputTokens === null || start.cacheWriteInputTokens === null
     ? null : end.cacheWriteInputTokens - start.cacheWriteInputTokens;
   if (result.cacheWriteInputTokens !== null && result.cacheWriteInputTokens < 0) throw new Error("Codex cache-write counter reset");
+  if (result.cachedInputTokens > result.inputTokens || result.reasoningOutputTokens > result.outputTokens) {
+    throw new Error("Inconsistent Codex token interval");
+  }
   return result;
 }
 
@@ -152,6 +155,18 @@ function selectCodexInterval(parsed: ReturnType<typeof parseCodexRollout>, reque
 
 export function importCodexUsage(file: string, requestedTurnId?: string) {
   return selectCodexInterval(parseCodexRollout(file), requestedTurnId);
+}
+
+/** Stop hooks can precede task_complete. Never use these snapshots for paired comparisons. */
+export function readCodexSnapshot(file: string, sessionId: string, turnId?: string) {
+  const { metadata, turns } = parseCodexRollout(file);
+  const id = turnId ?? [...turns.keys()].at(-1);
+  const turn = id && turns.get(id);
+  if (metadata.id !== sessionId || !turn || (!turnId && turn.complete)
+      || !turn.after || !turn.model || turn.invalid || turn.model === "codex-auto-review") {
+    throw new Error("Codex session or token interval unavailable");
+  }
+  return { id, model: turn.model, usage: difference(turn.after, turn.before), complete: turn.complete };
 }
 
 /** Discover recent local intervals without displaying prompts or other chat content. */
@@ -288,7 +303,8 @@ export function compareUsageRuns(manifestFile: string) {
     const fingerprint = hash(JSON.stringify({ identities, sources: runs.map(run => run.source.sha256),
       harnessSha256: harness?.sourceSha256 ?? null }));
     const cost = billing(spec.billingReceipt === undefined ? undefined : resolve(spec.billingReceipt), fingerprint);
-    return { mode, fingerprint, runs, agentUsage: totals, harnessUsage: harness, cost,
+    const agentCredits = sumAgentCredits(runs.map(run => "agentCredits" in run ? run.agentCredits : null));
+    return { mode, fingerprint, runs, agentUsage: totals, agentCredits, harnessUsage: harness, cost,
       validation: { criterionId, evidenceReference, sourceSha256: validationSource.sha256,
         verification: "imported_receipt_not_independently_verified" },
       harnessCoverageDeclared: spec.allJevCallsRecorded === true };
@@ -317,18 +333,24 @@ export function compareUsageRuns(manifestFile: string) {
   const pipelineTokenDelta = agentTokenDelta !== null && harness && harness.missingUsage === 0 && withJev.harnessCoverageDeclared
     ? agentTokenDelta - harness.totalTokens : null;
   const moneyDeltaUsd = baseline.cost && withJev.cost ? roundUsd(baseline.cost.usd - withJev.cost.usd) : null;
+  const before = baseline.agentCredits, after = withJev.agentCredits;
+  const agentCreditDelta = before && after && before.provider === after.provider && before.unit === after.unit
+    ? { provider: before.provider, unit: before.unit, amount: roundUsageAmount(before.amount - after.amount) } : null;
   const comparisonId = hash(JSON.stringify([taskId, environmentId, baseline.fingerprint, withJev.fingerprint]));
   const summaryMessage = [
     "### ⚡ Eficiência Jev",
     `- Tarefa: ${taskId}; harness: ${baseline.runs[0]!.harness}; consumo do agente sem/com Jev: ${baseline.agentUsage.totalTokens ?? "não informado"}/${withJev.agentUsage.totalTokens ?? "não informado"} tokens; diferença: ${agentTokenDelta ?? "não medida"}.`,
     `- Cache de entrada sem/com Jev: ${baseline.agentUsage.cachedInputTokens ?? "não informado"}/${withJev.agentUsage.cachedInputTokens ?? "não informado"} tokens (já incluídos na entrada).`,
     `- Jev adicional: ${harness ? `${harness.totalTokens} tokens reportados; ${harness.missingUsage} chamadas sem uso` : "não informado"}; diferença líquida dos tokens reportados: ${pipelineTokenDelta ?? "não medida"}.`,
+    ...(agentCreditDelta && before && after
+      ? [`- Créditos do agente (${agentCreditDelta.unit}) sem/com Jev: ${before.amount}/${after.amount}. Diferença de ${agentCreditDelta.amount}.`]
+      : ["- Créditos do agente sem comparação completa na mesma unidade e no mesmo provedor."]),
     `- Diferença de custo: ${moneyDeltaUsd === null ? "não medida; custo completo não informado para os dois lados" : `US$ ${moneyDeltaUsd} conforme recibos importados`}.`,
     "- Cobertura: intervalos importados; equivalência e validação declaradas no manifesto/recibos. Uma comparação não prova causalidade nem redução de cota da assinatura.",
   ].join("\n");
   const codexOnly = baseline.runs.concat(withJev.runs).every(run => run.source.format === "codex_rollout_jsonl");
   return { schemaVersion: codexOnly ? 1 : 2, comparisonId, taskId, environmentId, initialRevision,
-    manifestSha256: manifestSource.sha256, baseline, withJev, agentTokenDelta, pipelineTokenDelta,
+    manifestSha256: manifestSource.sha256, baseline, withJev, agentTokenDelta, pipelineTokenDelta, agentCreditDelta,
     moneyDeltaUsd, savingsStatus: agentTokenDelta === null ? "not_measured" : "measured_comparison_with_declared_conditions",
     scope: codexOnly
       ? "imported_codex_intervals_and_reported_jev_usage" : "imported_agent_intervals_and_reported_jev_usage",

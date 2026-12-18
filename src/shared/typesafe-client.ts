@@ -19,6 +19,7 @@ import { redactState } from "./redaction.js";
 import { validateDecisionResult, type DecisionResult } from "./decision-validation.js";
 import { requestOpenRouter } from "./openrouter-transport.js";
 import { startUsageMeasurement } from "./measurement-ledger.js";
+import { estimateJevPrice } from "./efficiency.js";
 
 // Automatically load .env if present in current working directory
 try {
@@ -63,15 +64,15 @@ export type {
 export type JevProvider = "typesafe" | "openrouter" | "vercel";
 
 export const DEFAULT_JEV_MODELS: Record<JevProvider, string> = {
-  typesafe: "jev-1.14.0",
-  openrouter: "typesafe/jev-1.14",
-  vercel: "typesafe-ai/jev-1.14.0",
+  typesafe: "jev-1.16.0",
+  openrouter: "typesafe/jev-1.16",
+  vercel: "typesafe-ai/jev-1.16.0",
 };
 
 // Preserve explicitly pinned legacy Jev versions while using the native API slug.
 export function normalizeTypeSafeModel(model: string): string {
   const trimmed = model.trim();
-  const legacy = /^(?:typesafe\/)?jev-(1\.(?:13|14))(?:\.0)?$/.exec(trimmed);
+  const legacy = /^(?:typesafe\/)?jev-(1\.(?:13|14|16))(?:\.0)?$/.exec(trimmed);
   return legacy ? `jev-${legacy[1]}.0` : trimmed;
 }
 
@@ -87,13 +88,17 @@ export interface SafeJevClientOptions {
 
 export type DecisionMode = "jev" | "llm_emulation";
 
-export interface JevExecutionSuccess<Q extends Questions> {
+export interface DecisionUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd?: number;
+  priceEstimate?: ReturnType<typeof estimateJevPrice>;
+}
+
+export interface JevExecutionSuccess<Q extends Questions> extends DecisionUsage {
   ok: true;
   result: DecisionResult<Q>;
   decisionMode: DecisionMode;
-  costUsd?: number;
-  inputTokens: number | null;
-  outputTokens: number | null;
   latencyMs: number;
   provider: JevProvider;
 }
@@ -414,7 +419,8 @@ export class SafeJevClient {
     let onAbort: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const completeMeasurement = startUsageMeasurement(this.provider, this.modelName);
-    let measuredUsage: { inputTokens: number | null; outputTokens: number | null; costUsd?: number } | null = null;
+    let measuredUsage: DecisionUsage | null = null;
+    let resolvedModel = this.modelName;
     try {
       if (!Number.isFinite(effectiveTimeout) || effectiveTimeout <= 0) {
         throw new Error("INVALID_TIMEOUT");
@@ -454,8 +460,15 @@ export class SafeJevClient {
       };
       const result = await Promise.race([execute(), aborted]);
       validateDecisionResult(result, questions, this.decisionMode === "jev");
-      measuredUsage = { inputTokens: result.usage.input_tokens,
-        outputTokens: result.usage.output_tokens, costUsd: result.usage.cost ?? undefined };
+      resolvedModel = result.model;
+      measuredUsage = {
+        inputTokens: result.usage.input_tokens,
+        outputTokens: result.usage.output_tokens,
+        costUsd: result.usage.cost ?? undefined,
+        priceEstimate: result.usage.cost == null
+          ? estimateJevPrice(this.provider, this.baseURL, resolvedModel, result.usage.input_tokens, start)
+          : undefined,
+      };
 
       const latencyMs = Date.now() - start;
 
@@ -463,9 +476,7 @@ export class SafeJevClient {
         ok: true,
         result,
         decisionMode: this.decisionMode,
-        costUsd: result.usage.cost ?? undefined,
-        inputTokens: result.usage.input_tokens,
-        outputTokens: result.usage.output_tokens,
+        ...measuredUsage,
         latencyMs,
         provider: this.provider,
       };
@@ -483,7 +494,7 @@ export class SafeJevClient {
     } finally {
       if (timer) clearTimeout(timer);
       if (onAbort) signal.removeEventListener("abort", onAbort);
-      completeMeasurement?.(measuredUsage);
+      completeMeasurement?.(measuredUsage, resolvedModel);
     }
   }
 }

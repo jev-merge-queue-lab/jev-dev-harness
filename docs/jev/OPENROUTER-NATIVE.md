@@ -1,6 +1,6 @@
 # Native Jev through OpenRouter
 
-The OpenRouter adapter defaults to `typesafe/jev-1.13` and sends typed questions to
+The OpenRouter adapter defaults to `typesafe/jev-1.16` and sends typed questions to
 `POST https://openrouter.ai/api/v1/systemone`. It no longer automatically turns
 a rejected Jev request into a chat completion. Explicitly configured chat models
 are still supported and reported as `llm_emulation`.
@@ -11,7 +11,7 @@ Configure the key through your existing secret mechanism. Do not commit it.
 
 ```dotenv
 JEV_PROVIDER=openrouter
-OPENROUTER_MODEL=typesafe/jev-1.13
+OPENROUTER_MODEL=typesafe/jev-1.16
 JEV_TIMEOUT_MS=2000
 JEV_STAGE_C_TIMEOUT_MS=2000
 JEV_CONCURRENCY=4
@@ -19,12 +19,12 @@ JEV_CONCURRENCY=4
 
 Existing `OPENROUTER_MODEL` settings and saved OpenRouter models are preserved.
 If your installation explicitly selected DeepSeek, change that model setting to
-`typesafe/jev-1.13` to use native decisions. Provider status prints both the target
+`typesafe/jev-1.16` to use native decisions. Provider status prints both the target
 and decision mode. A custom `SafeJevClient.baseURL` uses the `/api` base, without
 `/v1`; the adapter appends `/v1/systemone` or `/v1/chat/completions`.
 
 Native TypeSafe and Vercel transports remain available. Pin a native TypeSafe
-model with `TYPESAFE_DEFAULT_MODEL=jev-1.13.0` for reproducible comparisons.
+model with `TYPESAFE_DEFAULT_MODEL=jev-1.16.0` for reproducible comparisons.
 
 ## Failure and validation contract
 

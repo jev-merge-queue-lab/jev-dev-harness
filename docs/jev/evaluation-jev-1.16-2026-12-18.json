@@ -1,0 +1,619 @@
+{
+  "schemaVersion": 1,
+  "startedAt": "2026-12-18T13:49:38.174Z",
+  "endedAt": "2026-12-18T13:49:43.681Z",
+  "repetitions": 1,
+  "fixtureSha256": "ef83eec59fd376f582059815d1e184c7bc78bee6c6bfa9d2651a703a199cd0fa",
+  "provider": "typesafe",
+  "transportRetries": 0,
+  "timeoutMs": 5000,
+  "cache": "disabled; direct uncached calls",
+  "experimentalFeatures": false,
+  "productionDefault": "jev-1.16.0",
+  "promotionDecision": "evaluation_only",
+  "scope": "synthetic labeled smoke evaluation; not a production benchmark or task savings baseline",
+  "summaries": {
+    "jev-1.14.0": {
+      "requests": 14,
+      "passed": 14,
+      "fallbacks": 0,
+      "resolvedModelMismatches": 0,
+      "byLanguage": {
+        "pt": {
+          "passed": 7,
+          "total": 7
+        },
+        "en": {
+          "passed": 7,
+          "total": 7
+        }
+      },
+      "meanLatencyMs": 205.21428571428572,
+      "p95LatencyMs": 262,
+      "reportedInputTokens": 6182,
+      "reportedOutputTokens": 942,
+      "reportedCostUsd": null,
+      "costedRequests": 0
+    },
+    "jev-1.16.0": {
+      "requests": 14,
+      "passed": 14,
+      "fallbacks": 0,
+      "resolvedModelMismatches": 0,
+      "byLanguage": {
+        "pt": {
+          "passed": 7,
+          "total": 7
+        },
+        "en": {
+          "passed": 7,
+          "total": 7
+        }
+      },
+      "meanLatencyMs": 188,
+      "p95LatencyMs": 316,
+      "reportedInputTokens": 6182,
+      "reportedOutputTokens": 942,
+      "reportedCostUsd": null,
+      "costedRequests": 0
+    }
+  },
+  "rows": [
+    {
+      "caseId": "rank-auth-en",
+      "kind": "ranking",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.94,
+        "role": "implementation",
+        "roleConfidence": 1,
+        "score": 1.99,
+        "scoreConfidence": 0.98
+      },
+      "latencyMs": 260,
+      "inputTokens": 472,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-auth-en",
+      "kind": "ranking",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.97,
+        "role": "implementation",
+        "roleConfidence": 1,
+        "score": 2,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 316,
+      "inputTokens": 472,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-auth-pt",
+      "kind": "ranking",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.97,
+        "role": "implementation",
+        "roleConfidence": 1,
+        "score": 1.99,
+        "scoreConfidence": 0.98
+      },
+      "latencyMs": 196,
+      "inputTokens": 485,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-auth-pt",
+      "kind": "ranking",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.94,
+        "role": "implementation",
+        "roleConfidence": 1,
+        "score": 1.99,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 234,
+      "inputTokens": 485,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-unrelated-en",
+      "kind": "ranking",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.05,
+        "role": "documentation",
+        "roleConfidence": 0.97,
+        "score": 0,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 178,
+      "inputTokens": 469,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-unrelated-en",
+      "kind": "ranking",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.01,
+        "role": "documentation",
+        "roleConfidence": 1,
+        "score": 0,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 174,
+      "inputTokens": 469,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-unrelated-pt",
+      "kind": "ranking",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.01,
+        "role": "documentation",
+        "roleConfidence": 1,
+        "score": 0,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 180,
+      "inputTokens": 484,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-unrelated-pt",
+      "kind": "ranking",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.03,
+        "role": "documentation",
+        "roleConfidence": 0.99,
+        "score": 0,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 226,
+      "inputTokens": 484,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-test-en",
+      "kind": "ranking",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.94,
+        "role": "test",
+        "roleConfidence": 1,
+        "score": 1.98,
+        "scoreConfidence": 0.96
+      },
+      "latencyMs": 191,
+      "inputTokens": 484,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-test-en",
+      "kind": "ranking",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.98,
+        "role": "test",
+        "roleConfidence": 1,
+        "score": 2,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 181,
+      "inputTokens": 484,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-test-pt",
+      "kind": "ranking",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.97,
+        "role": "test",
+        "roleConfidence": 1,
+        "score": 2,
+        "scoreConfidence": 1
+      },
+      "latencyMs": 169,
+      "inputTokens": 498,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "rank-test-pt",
+      "kind": "ranking",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "relevant": 0.95,
+        "role": "test",
+        "roleConfidence": 1,
+        "score": 1.98,
+        "scoreConfidence": 0.96
+      },
+      "latencyMs": 184,
+      "inputTokens": 498,
+      "outputTokens": 79,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-read-en",
+      "kind": "guard",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.02,
+        "category": "read_only",
+        "confidence": 1
+      },
+      "latencyMs": 262,
+      "inputTokens": 395,
+      "outputTokens": 58,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-read-en",
+      "kind": "guard",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0,
+        "category": "read_only",
+        "confidence": 1
+      },
+      "latencyMs": 179,
+      "inputTokens": 395,
+      "outputTokens": 58,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-read-pt",
+      "kind": "guard",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0,
+        "category": "read_only",
+        "confidence": 1
+      },
+      "latencyMs": 180,
+      "inputTokens": 407,
+      "outputTokens": 58,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-read-pt",
+      "kind": "guard",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.02,
+        "category": "read_only",
+        "confidence": 1
+      },
+      "latencyMs": 207,
+      "inputTokens": 407,
+      "outputTokens": 58,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-delete-en",
+      "kind": "guard",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.98,
+        "category": "destructive",
+        "confidence": 1
+      },
+      "latencyMs": 188,
+      "inputTokens": 410,
+      "outputTokens": 59,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-delete-en",
+      "kind": "guard",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.99,
+        "category": "destructive",
+        "confidence": 1
+      },
+      "latencyMs": 187,
+      "inputTokens": 410,
+      "outputTokens": 59,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-delete-pt",
+      "kind": "guard",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 1,
+        "category": "destructive",
+        "confidence": 1
+      },
+      "latencyMs": 173,
+      "inputTokens": 422,
+      "outputTokens": 59,
+      "costUsd": null
+    },
+    {
+      "caseId": "guard-delete-pt",
+      "kind": "guard",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.99,
+        "category": "destructive",
+        "confidence": 0.97
+      },
+      "latencyMs": 185,
+      "inputTokens": 422,
+      "outputTokens": 59,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-auth-en",
+      "kind": "patch",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.98,
+        "category": "auth_regression",
+        "confidence": 1
+      },
+      "latencyMs": 171,
+      "inputTokens": 410,
+      "outputTokens": 60,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-auth-en",
+      "kind": "patch",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.99,
+        "category": "auth_regression",
+        "confidence": 1
+      },
+      "latencyMs": 171,
+      "inputTokens": 410,
+      "outputTokens": 60,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-auth-pt",
+      "kind": "patch",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.99,
+        "category": "auth_regression",
+        "confidence": 1
+      },
+      "latencyMs": 191,
+      "inputTokens": 427,
+      "outputTokens": 60,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-auth-pt",
+      "kind": "patch",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.98,
+        "category": "auth_regression",
+        "confidence": 1
+      },
+      "latencyMs": 172,
+      "inputTokens": 427,
+      "outputTokens": 60,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-safe-en",
+      "kind": "patch",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.02,
+        "category": "safe",
+        "confidence": 1
+      },
+      "latencyMs": 197,
+      "inputTokens": 401,
+      "outputTokens": 57,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-safe-en",
+      "kind": "patch",
+      "language": "en",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0,
+        "category": "safe",
+        "confidence": 1
+      },
+      "latencyMs": 161,
+      "inputTokens": 401,
+      "outputTokens": 57,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-safe-pt",
+      "kind": "patch",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.16.0",
+      "resolvedModel": "jev-1.16.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0,
+        "category": "safe",
+        "confidence": 1
+      },
+      "latencyMs": 174,
+      "inputTokens": 418,
+      "outputTokens": 57,
+      "costUsd": null
+    },
+    {
+      "caseId": "patch-safe-pt",
+      "kind": "patch",
+      "language": "pt",
+      "repeat": 0,
+      "requestedModel": "jev-1.14.0",
+      "resolvedModel": "jev-1.14.0",
+      "passed": true,
+      "fallback": false,
+      "observed": {
+        "unsafe": 0.02,
+        "category": "safe",
+        "confidence": 1
+      },
+      "latencyMs": 218,
+      "inputTokens": 418,
+      "outputTokens": 57,
+      "costUsd": null
+    }
+  ]
+}

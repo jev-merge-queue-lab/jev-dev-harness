@@ -4,6 +4,11 @@ import path from "node:path";
 const state = vi.hoisted(() => ({ files: new Map<string, string>(), constructors: vi.fn(), request: vi.fn() }));
 vi.mock("node:fs", () => ({ default: {
   existsSync: (name: string) => state.files.has(String(name)),
+  lstatSync: (name: string) => state.files.has(name) ? { isFile: () => true, nlink: 1 } : undefined,
+  statSync: () => ({ mode: 0o600 }),
+  chmodSync: vi.fn(),
+  realpathSync: (name: string) => name,
+  renameSync: (from: string, to: string) => { state.files.set(to, state.files.get(from)!); state.files.delete(from); },
   readFileSync: (name: string) => { if (!state.files.has(String(name))) throw new Error("Missing mocked file"); return state.files.get(String(name))!; },
   writeFileSync: (name: string, value: string) => state.files.set(String(name), value),
   appendFileSync: (name: string, value: string) => state.files.set(String(name), (state.files.get(String(name)) || "") + value),
@@ -14,18 +19,19 @@ vi.mock("node:readline", () => ({ default: { createInterface: () => ({ close: vi
 vi.mock("../../src/cli/doctor.js", () => ({ getAgentRuleContent: () => "synthetic rules" }));
 vi.mock("../../src/shared/ignore.js", () => ({ ensureGitignoreJevCache: () => ({ ignored: true }) }));
 vi.mock("../../src/shared/typesafe-client.js", () => ({
-  DEFAULT_JEV_MODELS: { typesafe: "jev-1.14.0", openrouter: "typesafe/jev-1.14", vercel: "typesafe-ai/jev-1.14.0" },
+  DEFAULT_JEV_MODELS: { typesafe: "jev-1.16.0", openrouter: "typesafe/jev-1.16", vercel: "typesafe-ai/jev-1.16.0" },
   normalizeTypeSafeModel: (model: string) => model === "typesafe/jev-1.13" ? "jev-1.13.0" : model,
   noul: () => ({}),
   SafeJevClient: class { constructor(options: unknown) { state.constructors(options); } systemOne = state.request; },
 }));
 import { runSetupWizard } from "../../src/cli/setup.js";
 const globalFile = path.join("/jev-setup-memory-home", ".jev-dev", "config.json");
-const codexFile = path.join("/jev-setup-memory-home", ".codex", "config.toml");
+const codexFile = path.resolve("/jev-setup-memory-home", ".codex", "config.toml");
 beforeEach(() => {
   state.files.clear(); state.constructors.mockClear(); state.request.mockReset().mockResolvedValue({ ok: true });
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden"); }));
+  vi.stubEnv("CODEX_HOME", path.dirname(codexFile));
   for (const name of ["TYPESAFE_API_KEY", "JEV_API_KEY", "OPENROUTER_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_AI_GATEWAY_KEY", "VERCEL_OIDC_TOKEN", "TYPESAFE_DEFAULT_MODEL", "OPENROUTER_MODEL", "VERCEL_MODEL"]) vi.stubEnv(name, "");
   state.files.set(codexFile, "# existing unrelated config\n");
 });
@@ -51,7 +57,7 @@ describe("setup model persistence without real filesystem or network", () => {
   it("does not transplant another provider model when configuring TypeSafe", async () => {
     state.files.set(globalFile, JSON.stringify({ provider: "openrouter", model: "another-provider-model" }));
     await runSetupWizard({ provider: "typesafe", key: "synthetic-test-key", nonInteractive: true });
-    expect(JSON.parse(state.files.get(globalFile)!)).toMatchObject({ provider: "typesafe", model: "jev-1.14.0" });
+    expect(JSON.parse(state.files.get(globalFile)!)).toMatchObject({ provider: "typesafe", model: "jev-1.16.0" });
   });
   it("preserves a saved TypeSafe legacy version pin with native normalization", async () => {
     state.files.set(globalFile, JSON.stringify({ provider: "typesafe", model: "typesafe/jev-1.13" }));

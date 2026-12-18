@@ -86,8 +86,8 @@ async function main() {
   if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > 5) throw new Error("Repetitions must be 1–5");
   const fixture = fs.readFileSync(new URL("../tests/fixtures/jev-model-eval.json", import.meta.url), "utf8");
   const cases = JSON.parse(fixture);
-  const models = ["jev-1.13.0", "jev-1.14.0"];
-  const { SafeJevClient } = await import("../dist/shared/typesafe-client.js");
+  const { SafeJevClient, DEFAULT_JEV_MODELS } = await import("../dist/shared/typesafe-client.js");
+  const models = ["jev-1.14.0", DEFAULT_JEV_MODELS.typesafe];
   const clients = new Map(models.map(model => [model, new SafeJevClient({ provider: "typesafe", defaultModel: model,
     baseURL: "https://api.typesafe.ai", timeoutMs: 5000, maxRetries: 0 })]));
   if ([...clients.values()].some(client => !client.isConfigured)) throw new Error("Native TypeSafe credentials unavailable; no live evaluation executed");
@@ -96,7 +96,7 @@ async function main() {
   const report = { schemaVersion: 1, startedAt, endedAt: new Date().toISOString(), repetitions,
     fixtureSha256: createHash("sha256").update(fixture).digest("hex"),
     provider: "typesafe", transportRetries: 0, timeoutMs: 5000, cache: "disabled; direct uncached calls",
-    experimentalFeatures: false, productionDefault: "jev-1.13.0", promotionDecision: "not_promoted",
+    experimentalFeatures: false, productionDefault: DEFAULT_JEV_MODELS.typesafe, promotionDecision: "evaluation_only",
     scope: "synthetic labeled smoke evaluation; not a production benchmark or task savings baseline",
     summaries: Object.fromEntries(models.map(model => [model, summarize(rows.filter(row => row.requestedModel === model))])), rows };
   fs.writeFileSync(path.resolve(values.output), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });

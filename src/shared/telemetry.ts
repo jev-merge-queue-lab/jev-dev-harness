@@ -4,6 +4,10 @@ import * as os from "os";
 import { EventEmitter } from "events";
 import type { compareCodexRuns } from "./usage-comparison.js";
 import { roundUsd } from "./efficiency.js";
+import type { DecisionUsage } from "./typesafe-client.js";
+import type { AgentSample } from "./agent-collection.js";
+import { currentDecisionMetrics } from "./measurement-ledger.js";
+import { summarizePlatformUsage } from "./platform-usage.js";
 
 export type TelemetryEventType =
   | "context_rank"
@@ -12,6 +16,7 @@ export type TelemetryEventType =
   | "lint_semantic"
   | "tool_rank"
   | "proxy_turn"
+  | "agent_usage"
   | "usage_comparison";
 
 export interface BaseTelemetryEvent {
@@ -22,11 +27,12 @@ export interface BaseTelemetryEvent {
   harness?: string;  // e.g. "Context Ranker", "Tool Guard", "Patch Reviewer", "Tool Ranker", "Proxy (codex)"
   provider?: string; // e.g. "typesafe", "vercel", "openrouter", "offline"
   platform?: string; // e.g. "Codex", "Claude", "Gemini", "Antigravity", "Cursor", "Trae", "Terminal CLI"
+  decisionMetrics?: TelemetryMetrics;
+  agentUsage?: AgentSample;
 }
 
 export interface ContextRankEvent extends BaseTelemetryEvent {
   type: "context_rank";
-  decisionMetrics?: TelemetryMetrics;
   task: string;
   initialCandidates: number;
   selectedFiles: number;
@@ -82,6 +88,7 @@ export interface ProxyTurnEvent extends BaseTelemetryEvent {
 }
 
 export type TelemetryEvent =
+  | AgentUsageEvent
   | ContextRankEvent
   | GuardCheckEvent
   | PatchReviewEvent
@@ -90,12 +97,18 @@ export type TelemetryEvent =
   | ProxyTurnEvent
   | UsageComparisonEvent;
 
+export interface AgentUsageEvent extends BaseTelemetryEvent {
+  type: "agent_usage";
+  agentUsage: AgentSample;
+}
+
 export interface UsageComparisonEvent extends BaseTelemetryEvent {
   type: "usage_comparison";
   comparison: ReturnType<typeof compareCodexRuns>;
 }
 
 export interface TelemetrySummary {
+  platformUsage: ReturnType<typeof summarizePlatformUsage>;
   totalEvents: number;
   /** @deprecated No valid baseline exists; unknown, not zero. */
   totalTokensSaved: null;
@@ -112,6 +125,9 @@ export interface TelemetrySummary {
     outputTokens: number | null;
     reportedCostUsd: number | null;
     costedRequests: number;
+    estimatedCostUsd: number | null;
+    estimatedDiscountUsd: number | null;
+    estimatedRequests: number;
   };
   avgLatencyMs: number;
   p95LatencyMs: number;
@@ -123,6 +139,7 @@ export interface TelemetrySummary {
     tool_rank: number;
     proxy_turn: number;
     usage_comparison: number;
+    agent_usage: number;
   };
   guardStats: {
     totalChecked: number;
@@ -161,6 +178,11 @@ export interface TelemetryMetrics {
   decisionModels?: string[];
   reportedCostUsd?: number;
   costedRequests?: number;
+  estimatedCostUsd?: number;
+  estimatedDiscountUsd?: number;
+  estimatedRequests?: number;
+  cachedInputTokens?: number;
+  cachedInputRequests?: number;
   initialCandidates: number;
   filteredCandidates: number;
   scanPartial?: boolean;
@@ -190,6 +212,11 @@ export class TelemetryCollector {
   decisionModels = new Set<string>();
   reportedCostUsd = 0;
   costedRequests = 0;
+  estimatedCostUsd = 0;
+  estimatedDiscountUsd = 0;
+  estimatedRequests = 0;
+  cachedInputTokens = 0;
+  cachedInputRequests = 0;
   private startTime: number = Date.now();
   private endTime?: number;
 
@@ -234,6 +261,19 @@ export class TelemetryCollector {
     this.tokensReceived = this.tokensReceived === null || outputTokens === null ? null : this.tokensReceived + outputTokens;
   }
 
+  recordResponse(usage: DecisionUsage): void {
+    this.validatedResponses++;
+    this.addTokens(usage.inputTokens, usage.outputTokens);
+    if (usage.costUsd !== undefined) {
+      this.reportedCostUsd = roundUsd(this.reportedCostUsd + usage.costUsd);
+      this.costedRequests++;
+    } else if (usage.priceEstimate) {
+      this.estimatedCostUsd = roundUsd(this.estimatedCostUsd + usage.priceEstimate.costUsd);
+      this.estimatedDiscountUsd = roundUsd(this.estimatedDiscountUsd + usage.priceEstimate.discountUsd);
+      this.estimatedRequests++;
+    }
+  }
+
   setFallback(used: boolean, reason?: string): void {
     this.fallbackUsed = used;
     this.fallbackReason = reason;
@@ -271,6 +311,11 @@ export class TelemetryCollector {
       decisionModels: [...this.decisionModels].sort(),
       reportedCostUsd: this.costedRequests > 0 ? roundUsd(this.reportedCostUsd) : undefined,
       costedRequests: this.costedRequests,
+      estimatedRequests: this.estimatedRequests,
+      estimatedCostUsd: this.estimatedRequests ? this.estimatedCostUsd : undefined,
+      estimatedDiscountUsd: this.estimatedRequests ? this.estimatedDiscountUsd : undefined,
+      cachedInputRequests: this.cachedInputRequests,
+      cachedInputTokens: this.cachedInputRequests ? this.cachedInputTokens : undefined,
       filteredCandidates: this.filteredCandidates,
       evaluatedByJev: this.evaluatedByJev,
       tokensSent: this.tokensSent,
@@ -317,6 +362,8 @@ function detectDefaultHarness(type: TelemetryEventType, eventData: any): string 
       return "Context Ranker";
     case "usage_comparison":
       return "Usage Comparison";
+    case "agent_usage":
+      return "Agent Usage";
     case "guard_check":
       return "Tool Guard";
     case "patch_review":
@@ -390,7 +437,10 @@ export function detectPlatform(extraContext?: { agent?: string; clientName?: str
     return extraContext.agent.charAt(0).toUpperCase() + extraContext.agent.slice(1);
   }
 
-  // 4. Antigravity IDE & Gemini Code Assistant (highest priority in this workspace)
+  // An actual thread ID takes precedence over path-based guesses.
+  if (process.env.CODEX_THREAD_ID) return "Codex";
+
+  // 4. Antigravity IDE & Gemini Code Assistant
   if (
     process.env.ANTIGRAVITY_AGENT ||
     process.env.ANTIGRAVITY ||
@@ -406,7 +456,7 @@ export function detectPlatform(extraContext?: { agent?: string; clientName?: str
   }
 
   // 5. Codex Desktop
-  if (process.env.CODEX_DESKTOP || process.env.CODEX_THREAD_ID || (process.env.CODEX && !process.env.ANTIGRAVITY_AGENT)) {
+  if (process.env.CODEX_DESKTOP || (process.env.CODEX && !process.env.ANTIGRAVITY_AGENT)) {
     return "Codex";
   }
 
@@ -462,14 +512,18 @@ export function recordTelemetryEvent(
     | Omit<ToolRankEvent, "id" | "timestamp">
     | Omit<ProxyTurnEvent, "id" | "timestamp">
     | Omit<UsageComparisonEvent, "id" | "timestamp">
+    | Omit<AgentUsageEvent, "id" | "timestamp">
 ): TelemetryEvent | null {
   try {
     const harness = eventData.harness || detectDefaultHarness(eventData.type, eventData);
-    const provider = eventData.provider || detectDefaultProvider();
+    const decisionMetrics = eventData.type === "usage_comparison" || eventData.type === "agent_usage"
+      ? undefined : eventData.decisionMetrics ?? currentDecisionMetrics();
+    const provider = eventData.provider || decisionMetrics?.provider || detectDefaultProvider();
     const platform = eventData.platform || detectPlatform({ agent: (eventData as any).agent });
 
     const fullEvent: TelemetryEvent = {
       ...eventData,
+      decisionMetrics,
       harness,
       provider,
       platform,
@@ -545,6 +599,7 @@ export function getTelemetrySummary(): TelemetrySummary {
     scope: "context_rank_validated_responses", eventsWithUsage: 0, eventsWithoutUsage: 0,
     newModelCalls: 0, validatedResponses: 0, inputTokens: 0, outputTokens: 0,
     reportedCostUsd: null, costedRequests: 0,
+    estimatedCostUsd: null, estimatedDiscountUsd: null, estimatedRequests: 0,
   };
   let totalLatency = 0;
   const latencies: number[] = [];
@@ -557,6 +612,7 @@ export function getTelemetrySummary(): TelemetrySummary {
     tool_rank: 0,
     proxy_turn: 0,
     usage_comparison: 0,
+    agent_usage: 0,
   };
 
   const guardStats = {
@@ -594,6 +650,10 @@ export function getTelemetrySummary(): TelemetrySummary {
   };
 
   for (const event of events) {
+    if (event.type === "agent_usage") {
+      byType.agent_usage++;
+      continue;
+    }
     totalLatency += event.latencyMs || 0;
     if (typeof event.latencyMs === "number") {
       latencies.push(event.latencyMs);
@@ -611,6 +671,11 @@ export function getTelemetrySummary(): TelemetrySummary {
         if ((metrics.costedRequests ?? 0) > 0 && metrics.reportedCostUsd !== undefined) {
           usage.reportedCostUsd = roundUsd((usage.reportedCostUsd ?? 0) + metrics.reportedCostUsd);
           usage.costedRequests += metrics.costedRequests!;
+        }
+        if (metrics.estimatedRequests && metrics.estimatedCostUsd !== undefined) {
+          usage.estimatedCostUsd = roundUsd((usage.estimatedCostUsd ?? 0) + metrics.estimatedCostUsd);
+          usage.estimatedDiscountUsd = roundUsd((usage.estimatedDiscountUsd ?? 0) + (metrics.estimatedDiscountUsd ?? 0));
+          usage.estimatedRequests += metrics.estimatedRequests;
         }
       } else usage.eventsWithoutUsage++;
       contextStats.totalRankings++;
@@ -652,7 +717,7 @@ export function getTelemetrySummary(): TelemetrySummary {
 
   // Calculate averages & percentiles
   const totalEvents = events.length;
-  const avgLatencyMs = totalEvents > 0 ? Math.round(totalLatency / totalEvents) : 0;
+  const avgLatencyMs = latencies.length ? Math.round(totalLatency / latencies.length) : 0;
 
   latencies.sort((a, b) => a - b);
   const p95Index = Math.floor(latencies.length * 0.95);
@@ -672,6 +737,7 @@ export function getTelemetrySummary(): TelemetrySummary {
 
   return {
     totalEvents,
+    platformUsage: summarizePlatformUsage(events),
     totalTokensSaved: null,
     estimatedDollarsSaved: null,
     savingsStatus: "not_measured",

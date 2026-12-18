@@ -8,6 +8,7 @@ import {
   recordTelemetryEvent,
 } from "../shared/telemetry.js";
 import { printJevBanner } from "./banner.js";
+import { configureAgents, type AgentStatus } from "./agents.js";
 import { getHarnessVersion } from "../shared/version.js";
 import {
   ensureGitignoreJevCache,
@@ -41,11 +42,7 @@ export interface DoctorReport {
     provider?: string;
     error?: string;
   };
-  mcpAgents: Array<{
-    name: string;
-    path: string;
-    configured: boolean;
-  }>;
+  mcpAgents: AgentStatus[];
   rules: {
     hasGeminiMd: boolean;
     hasCursorRules: boolean;
@@ -112,6 +109,7 @@ Ao concluir qualquer tarefa de código, análise ou modificação em qualquer ID
 ### ⚡ Eficiência Jev
 - **Contexto:** entradas visitadas, excluindo o conteúdo de diretórios ignorados; candidatos após filtros e avaliados; arquivos selecionados. Se a varredura for parcial, informe que arquivos relevantes podem não ter sido visitados e complemente a busca quando necessário. Se a chamada falhar ou expirar, informe isso sem inventar contagens ou causa.
 - **Modelo e uso:** provider/modelo, cache, chamadas novas, tokens e custo reportados com cobertura. O uso abrange respostas validadas e pode excluir retries e falhas. Ausente: não informado.
+- **Agente:** quando agentUsage estiver disponível, informe o consumo do agente em separado, indicando turnos parciais. Diferencie créditos informados de estimativas Standard.
 - **Execução:** latência medida; fallback e motivo quando retornados; verificações executadas com escopo e resultado. Cache e heurística não são inferência nova.
 - **Economia da tarefa** permanece não medida sem comparação válida com baseline. Com um manifesto válido, use jev_compare_usage e informe separadamente a diferença do agente, o saldo após o consumo do Jev, os créditos comparáveis e os custos documentados. Identifique estimativas de tabela, descontos e tokens reutilizados pelo cache em separado.
 \`\`\`
@@ -120,136 +118,6 @@ Ao concluir qualquer tarefa de código, análise ou modificação em qualquer ID
 
 /**
  * Audit all IDE and agent MCP configurations
- */
-function checkMcpConfigs(): Array<{ name: string; path: string; configured: boolean }> {
-  const home = os.homedir();
-  const results: Array<{ name: string; path: string; configured: boolean }> = [];
-
-  // 1. Codex Desktop
-  const codexPath = path.join(home, ".codex", "config.toml");
-  let codexOk = false;
-  if (fs.existsSync(codexPath)) {
-    try {
-      const content = fs.readFileSync(codexPath, "utf8");
-      codexOk = content.includes("jev-dev") || content.includes("jev-dev-harness") || content.includes("jev-mcp");
-    } catch {}
-  }
-  results.push({ name: "Codex Desktop", path: codexPath, configured: codexOk });
-
-  // 2. Antigravity IDE
-  const antigravityPath = path.join(home, ".gemini", "antigravity", "mcp_config.json");
-  let antigravityOk = false;
-  if (fs.existsSync(antigravityPath)) {
-    try {
-      const content = fs.readFileSync(antigravityPath, "utf8");
-      antigravityOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "Antigravity IDE", path: antigravityPath, configured: antigravityOk });
-
-  // 3. Claude Desktop
-  let claudePath = "";
-  if (process.platform === "win32") {
-    claudePath = path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "Claude", "claude_desktop_config.json");
-  } else if (process.platform === "darwin") {
-    claudePath = path.join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json");
-  } else {
-    claudePath = path.join(home, ".config", "Claude", "claude_desktop_config.json");
-  }
-  let claudeOk = false;
-  if (fs.existsSync(claudePath)) {
-    try {
-      const content = fs.readFileSync(claudePath, "utf8");
-      claudeOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "Claude Desktop", path: claudePath, configured: claudeOk });
-
-  // 4. Cursor
-  const cursorPath = path.join(home, ".cursor", "mcp.json");
-  let cursorOk = false;
-  if (fs.existsSync(cursorPath)) {
-    try {
-      const content = fs.readFileSync(cursorPath, "utf8");
-      cursorOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "Cursor", path: cursorPath, configured: cursorOk });
-
-  // 5. Windsurf
-  const windsurfPath = path.join(home, ".codeium", "windsurf", "mcp_config.json");
-  let windsurfOk = false;
-  if (fs.existsSync(windsurfPath)) {
-    try {
-      const content = fs.readFileSync(windsurfPath, "utf8");
-      windsurfOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "Windsurf", path: windsurfPath, configured: windsurfOk });
-
-  // 6. Trae
-  const traePath = path.join(home, ".trae", "mcp.json");
-  let traeOk = false;
-  if (fs.existsSync(traePath)) {
-    try {
-      const content = fs.readFileSync(traePath, "utf8");
-      traeOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "Trae", path: traePath, configured: traeOk });
-
-  // 7. VSCode Cline
-  let clinePath = "";
-  if (process.platform === "win32") {
-    clinePath = path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
-  } else if (process.platform === "darwin") {
-    clinePath = path.join(home, "Library", "Application Support", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
-  } else {
-    clinePath = path.join(home, ".config", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
-  }
-  let clineOk = false;
-  if (fs.existsSync(clinePath)) {
-    try {
-      const content = fs.readFileSync(clinePath, "utf8");
-      clineOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "VSCode (Cline)", path: clinePath, configured: clineOk });
-
-  // 8. VSCode Roo Code
-  let rooPath = "";
-  if (process.platform === "win32") {
-    rooPath = path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "cline_mcp_settings.json");
-  } else if (process.platform === "darwin") {
-    rooPath = path.join(home, "Library", "Application Support", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "cline_mcp_settings.json");
-  } else {
-    rooPath = path.join(home, ".config", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "cline_mcp_settings.json");
-  }
-  let rooOk = false;
-  if (fs.existsSync(rooPath)) {
-    try {
-      const content = fs.readFileSync(rooPath, "utf8");
-      rooOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "VSCode (Roo Code)", path: rooPath, configured: rooOk });
-
-  // 9. Continue.dev
-  const continuePath = path.join(home, ".continue", "config.json");
-  let continueOk = false;
-  if (fs.existsSync(continuePath)) {
-    try {
-      const content = fs.readFileSync(continuePath, "utf8");
-      continueOk = content.includes("jev-dev");
-    } catch {}
-  }
-  results.push({ name: "VSCode (Continue)", path: continuePath, configured: continueOk });
-
-  return results;
-}
-
-/**
- * Execute comprehensive diagnostic health check
  */
 export async function runDoctorCommand(options: DoctorOptions = {}): Promise<DoctorReport> {
   const cwd = process.cwd();
@@ -372,7 +240,7 @@ export async function runDoctorCommand(options: DoctorOptions = {}): Promise<Doc
   }
 
   // 4. MCP Agents
-  const mcpAgents = checkMcpConfigs();
+  const mcpAgents = configureAgents("inspect");
 
   // 5. Rules in current directory
   const hasGeminiMd = fs.existsSync(path.join(cwd, "GEMINI.md")) || fs.existsSync(path.join(cwd, "AGENTS.md"));
@@ -465,7 +333,7 @@ export async function runDoctorCommand(options: DoctorOptions = {}): Promise<Doc
   console.log("--- 🤖 AGENT MCP INTEGRATIONS ---");
   for (const agent of mcpAgents) {
     const status = agent.configured ? "✓ Configured" : "○ Not detected / Not configured";
-    console.log(`  ${agent.name.padEnd(18)}: ${status}`);
+    console.log(`  ${agent.name.padEnd(18)}: ${status} (${agent.collection})`);
   }
   console.log("");
 

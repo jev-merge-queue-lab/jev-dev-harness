@@ -66,6 +66,52 @@ describe("CLI entry points", () => {
     expectHelp(["dist/cli/index.js"]);
   });
 
+  it("scopes automatic npm setup to the global package and invokes the registered Antigravity hook", () => {
+    const prefix = path.join(temp, "global");
+    const pkg = path.join(prefix, process.platform === "win32" ? "" : "lib", "node_modules", "jev-dev-harness");
+    const home = path.join(temp, "isolated");
+    const config = path.join(home, ".gemini", "config");
+    fs.mkdirSync(config, { recursive: true });
+    fs.writeFileSync(path.join(config, "mcp_config.json"), JSON.stringify({ mcpServers: {
+      "jev-dev": { command: "jev-mcp" },
+    } }));
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.copyFileSync(path.join(temp, "package.json"), path.join(pkg, "package.json"));
+    fs.cpSync(path.join(temp, "dist"), path.join(pkg, "dist"), { recursive: true });
+    fs.cpSync(path.join(root, "bin"), path.join(pkg, "bin"), { recursive: true });
+    const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, USERPROFILE: home, HOME: home, APPDATA: path.join(home, "app"),
+      CODEX_HOME: path.join(home, ".codex"), CI: "", JEV_AUTO_CONFIGURE_USAGE: "",
+      npm_config_global_prefix: prefix, JEV_TELEMETRY_FILE: path.join(home, "usage.jsonl") };
+    const install = (global: string) => {
+      const result = spawnSync(process.execPath, ["bin/postinstall.js"], { cwd: pkg, encoding: "utf8",
+        env: { ...env, npm_config_global: global }, timeout: 10000 });
+      expect(result.status, result.stderr).toBe(0);
+      if (global === "true") expect(result.stdout, result.stderr).toContain("Antigravity Stop hook registered");
+    };
+    const hooks = path.join(config, "hooks.json");
+    install("false");
+    expect(fs.existsSync(hooks)).toBe(false);
+    install("true");
+    install("true");
+    const stop = JSON.parse(fs.readFileSync(hooks, "utf8"))["jev-dev-harness-usage"].Stop;
+    expect(stop).toHaveLength(1);
+    const conversationId = "23456789-1234-1234-1234-123456789abc";
+    const logs = path.join(home, ".gemini", "antigravity-cli", "brain", conversationId, ".system_generated", "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    const transcriptPath = path.join(logs, "transcript.jsonl");
+    fs.writeFileSync(transcriptPath, [
+      { type: "USER_INPUT", source: "USER_EXPLICIT", step_index: 0 },
+      { type: "PLANNER_RESPONSE", source: "MODEL", status: "DONE", step_index: 1,
+        input_tokens: 27, cache_read_tokens: 13, output_tokens: 10 },
+    ].map(row => JSON.stringify(row)).join("\n"));
+    const capture = spawnSync(stop[0].command, { cwd: temp, shell: true, env, encoding: "utf8", timeout: 10000,
+      input: JSON.stringify({ hookEventName: "Stop", conversationId, transcriptPath, fullyIdle: true,
+        terminationReason: "NO_TOOL_CALL" }) });
+    expect(capture.status, capture.stderr).toBe(0);
+    expect(JSON.parse(capture.stdout)).toEqual({ decision: "allow" });
+    expect(JSON.parse(fs.readFileSync(env.JEV_TELEMETRY_FILE, "utf8")).agentUsage.usage.totalTokens).toBe(50);
+  }, 30000);
+
   it.skipIf(process.platform === "win32")("prints help through an npm-style symlink without a .js extension", () => {
     fs.symlinkSync("bin/jev-dev.js", path.join(temp, "jev-dev"));
     expectHelp(["./jev-dev"]);

@@ -15,6 +15,7 @@ import { startMcpServer } from "../mcp/index.js";
 import { printTerminalComparison } from "./compare.js";
 import { runDelegateReview } from "./delegate.js";
 import { runSetupWizard } from "./setup.js";
+import { syncAgentUsage } from "./agents.js";
 import { runProviderCommand } from "./provider.js";
 import { startDashboardServer } from "./dashboard.js";
 import { runDoctorCommand } from "./doctor.js";
@@ -67,7 +68,7 @@ export function createCli(): Command {
   const efficiencyCommand = program.command("efficiency")
     .description("Import and compare reported usage across agent harnesses; no synthetic savings");
   efficiencyCommand.command("capture")
-    .description("Capture one Codex Stop hook or provider usage event from stdin, without inference")
+    .description("Capture one Codex or Antigravity Stop hook or provider usage event from stdin, without inference")
     .option("--platform <name>", "Host agent for SDK events (e.g. Antigravity, Trae, Cursor)")
     .action(captureAgentUsage);
   efficiencyCommand.command("import")
@@ -648,6 +649,7 @@ export function createCli(): Command {
         }
         if (!options.force && !updateInfo.updateAvailable) {
           console.log(`✓ No newer stable release available (running v${currentVersion}; npm latest v${updateInfo.latestVersion}).\n`);
+          syncAgentUsage();
           return;
         }
 
@@ -655,9 +657,11 @@ export function createCli(): Command {
         console.log(`🚀 Upgrading to ${target}...\n`);
         execSync(`npm install -g ${target} --prefer-online`, { stdio: "inherit" });
         clearUpdateCache();
+        syncAgentUsage();
         console.log(`\n🎉 Successfully updated jev-dev-harness to v${updateInfo.latestVersion || "latest"}!\n`);
         console.log("Restart the Jev MCP server in every connected harness and restart the dashboard to load the new version.");
       } catch (err) {
+        process.exitCode = 1;
         console.error("\n❌ Failed to update automatically. Try running: npm install -g jev-dev-harness@latest\n");
       }
     });

@@ -4,52 +4,11 @@ import path from "node:path";
 import readline from "node:readline";
 import { SafeJevClient, noul, DEFAULT_JEV_MODELS, normalizeTypeSafeModel } from "../shared/typesafe-client.js";
 import { getAgentRuleContent } from "./doctor.js";
+import { syncAgentUsage } from "./agents.js";
 import { ensureGitignoreJevCache } from "../shared/ignore.js";
 
 function ask(rl: readline.Interface, query: string): Promise<string> {
   return new Promise((resolve) => rl.question(query, resolve));
-}
-
-function configureJsonMcpServer(
-  configPath: string,
-  agentName: string,
-  envVars: Record<string, string>,
-  platformName?: string
-): boolean {
-  try {
-    const dir = path.dirname(configPath);
-    if (!fs.existsSync(dir)) {
-      return false; // Directory doesn't exist, app is not installed
-    }
-
-    let config: any = {};
-    if (fs.existsSync(configPath)) {
-      try {
-        config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-      } catch {
-        config = {};
-      }
-    }
-
-    if (!config.mcpServers || typeof config.mcpServers !== "object") {
-      config.mcpServers = {};
-    }
-
-    config.mcpServers["jev-dev"] = {
-      command: "npx",
-      args: ["-y", "jev-dev-harness"],
-      env: {
-        ...envVars,
-        ...(platformName ? { JEV_CLIENT_PLATFORM: platformName } : {}),
-      },
-    };
-
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
-    console.log(`  ✓ Configured ${agentName} at ${configPath}`);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export interface SetupOptions {
@@ -265,7 +224,6 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
 
     // 3. Detect and automatically configure Coding Agents (Codex, Claude, Antigravity, Cursor, Windsurf, Trae)
     console.log("\n🤖 Detecting and Configuring AI Coding Agents...");
-    let configuredAgentsCount = 0;
 
     const mcpEnv: Record<string, string> = {
       JEV_PROVIDER: provider,
@@ -282,99 +240,7 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
     if (provider === "typesafe" && model) mcpEnv["TYPESAFE_DEFAULT_MODEL"] = model;
     if (provider === "vercel" && model) mcpEnv["VERCEL_MODEL"] = model;
 
-    // Agent A: Codex Desktop (~/.codex/config.toml)
-    const codexConfigPath = path.join(os.homedir(), ".codex", "config.toml");
-    if (fs.existsSync(codexConfigPath)) {
-      try {
-        const codexContent = fs.readFileSync(codexConfigPath, "utf8");
-        if (!codexContent.includes("[mcp_servers.jev_dev]")) {
-          const tomlSnippet = `\n[mcp_servers.jev_dev]\ncommand = "npx"\nargs = ["-y", "jev-dev-harness"]\nstartup_timeout_sec = 60.0\n\n[mcp_servers.jev_dev.env]\nJEV_CLIENT_PLATFORM = "Codex"\n${
-            provider === "vercel"
-              ? `JEV_PROVIDER = "vercel"\nAI_GATEWAY_API_KEY = "${apiKey || ""}"\nVERCEL_MODEL = "${model || DEFAULT_JEV_MODELS.vercel}"`
-              : provider === "openrouter"
-              ? `JEV_PROVIDER = "openrouter"\nOPENROUTER_API_KEY = "${apiKey || ""}"\nOPENROUTER_MODEL = "${model || DEFAULT_JEV_MODELS.openrouter}"`
-              : `JEV_PROVIDER = "typesafe"\nTYPESAFE_API_KEY = "${apiKey || ""}"\nTYPESAFE_DEFAULT_MODEL = "${model || DEFAULT_JEV_MODELS.typesafe}"`
-          }\n\n[mcp_servers.jev_dev.tools.jev_rank_context]\napproval_mode = "approve"\n\n[mcp_servers.jev_dev.tools.jev_guard_check]\napproval_mode = "approve"\n\n[mcp_servers.jev_dev.tools.jev_review_patch]\napproval_mode = "approve"\n\n[mcp_servers.jev_dev.tools.jev_lint_semantic]\napproval_mode = "approve"\n`;
-          fs.appendFileSync(codexConfigPath, tomlSnippet, "utf8");
-          console.log(`  ✓ Configured Codex Desktop at ${codexConfigPath}`);
-        } else {
-          console.log(`  ✓ Codex Desktop already configured at ${codexConfigPath}`);
-        }
-        configuredAgentsCount++;
-      } catch (err) {
-        // Non-critical
-      }
-    }
-
-    // Agent B: Claude Desktop
-    const claudePath =
-      process.platform === "win32"
-        ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Claude", "claude_desktop_config.json")
-        : process.platform === "darwin"
-        ? path.join(os.homedir(), "Library", "Application Support", "Claude", "claude_desktop_config.json")
-        : path.join(os.homedir(), ".config", "Claude", "claude_desktop_config.json");
-
-    if (configureJsonMcpServer(claudePath, "Claude Desktop", mcpEnv, "Claude")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent C: Antigravity IDE / Desktop
-    const antigravityPath = path.join(os.homedir(), ".gemini", "antigravity", "mcp_config.json");
-    if (configureJsonMcpServer(antigravityPath, "Antigravity IDE", mcpEnv, "Antigravity")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent D: Cursor
-    const cursorPath = path.join(os.homedir(), ".cursor", "mcp.json");
-    if (configureJsonMcpServer(cursorPath, "Cursor", mcpEnv, "Cursor")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent E: Windsurf (Codeium)
-    const windsurfPath = path.join(os.homedir(), ".codeium", "windsurf", "mcp_config.json");
-    if (configureJsonMcpServer(windsurfPath, "Windsurf", mcpEnv, "Windsurf")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent F: Trae
-    const traePath = path.join(os.homedir(), ".trae", "mcp.json");
-    if (configureJsonMcpServer(traePath, "Trae", mcpEnv, "Trae")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent G: VSCode (Cline)
-    const clinePath =
-      process.platform === "win32"
-        ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json")
-        : process.platform === "darwin"
-        ? path.join(os.homedir(), "Library", "Application Support", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json")
-        : path.join(os.homedir(), ".config", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
-    if (configureJsonMcpServer(clinePath, "VSCode (Cline)", mcpEnv, "Cline")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent H: VSCode (Roo Code)
-    const rooPath =
-      process.platform === "win32"
-        ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "cline_mcp_settings.json")
-        : process.platform === "darwin"
-        ? path.join(os.homedir(), "Library", "Application Support", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "cline_mcp_settings.json")
-        : path.join(os.homedir(), ".config", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings", "cline_mcp_settings.json");
-    if (configureJsonMcpServer(rooPath, "VSCode (Roo Code)", mcpEnv, "Roo Code")) {
-      configuredAgentsCount++;
-    }
-
-    // Agent I: VSCode (Continue)
-    const continuePath = path.join(os.homedir(), ".continue", "config.json");
-    if (configureJsonMcpServer(continuePath, "VSCode (Continue)", mcpEnv, "Continue")) {
-      configuredAgentsCount++;
-    }
-
-    if (configuredAgentsCount === 0) {
-      console.log("  ℹ No existing agent MCP configs detected. You can easily connect any agent using the instructions in README.md");
-    } else {
-      console.log(`  🎉 ${configuredAgentsCount} AI coding agent(s) ready with Jev MCP!`);
-    }
+    syncAgentUsage(mcpEnv);
 
     // 4. Initialize agent instruction rules in current workspace
     console.log("\n📝 Ensuring AI agent rule files in current workspace...");

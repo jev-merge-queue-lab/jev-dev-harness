@@ -8,8 +8,8 @@ client inference.
 
 | Client | Implemented route | External setup required |
 | --- | --- | --- |
-| Codex | Stop hook, optional active-turn snapshot and completed rollout import | Register the hook or opt in to active snapshots |
-| Antigravity | SDK turn adapter, Gemini bridge or configurable endpoint proxy | Connect SDK completion or provider usage. IDE history is not read |
+| Codex | Automatic Stop hook, active-turn snapshot and completed rollout import | Review the new hook under `/hooks` |
+| Antigravity | Automatic Stop hook for local transcripts, SDK turn adapter, Gemini bridge or provider proxy | App, CLI or IDE must expose counters. The SDK adapter is optional |
 | Cursor | Exported `cursor-event` adapter; common bridge/proxy | API access, stable request IDs, conversation/task filtering and all pages; no undocumented CSV parser |
 | TRAE | Common export bridge/provider proxy | Actual reported usage source or configurable BYOK endpoint; no private log parser |
 | VS Code/extensions | Library/MCP/CLI bridge and provider proxy | Wire provider completion hook; text-only APIs cannot supply measured usage |
@@ -22,10 +22,27 @@ nominal price tables are not converted into measured tokens or bills.
 
 ## Automatic collection
 
-After upgrading, restart Jev in each client. MCP tool calls record Jev counters
-automatically. Set `JEV_CLIENT_PLATFORM` in an individual server's environment
-if its client name is ambiguous. Main-agent counters require one of the routes
-below. Use the same local telemetry file for all clients you want to monitor
+Run `jev-dev setup` once on a new installation. It detects supported profiles,
+registers Jev and configures local collection. A direct global npm install
+with lifecycle scripts enabled and `jev-dev update` also synchronize existing
+Jev registrations. The update command checks settings even when the installed
+version is current. Local dependency installs, npx cache fills and CI skip the
+postinstall synchronization. No automatic proxy, account login or billing
+change is involved.
+
+Restart the clients and dashboard. Check `mcpAgents` in `jev-dev doctor --json`.
+`codex-stop` and `antigravity-stop` indicate registered hooks. Verify actual
+receipt after a turn in the dashboard. `jev-only` covers Jev's calls and may
+require a separate provider source for host usage. Review `needs-review`
+profiles for invalid or conflicting settings. Disabled registrations stay
+disabled. A missing registration can be added by running setup once for all
+detected clients.
+
+The user-level hooks observe turns even if no Jev tool ran in the turn.
+Set `JEV_AUTO_CONFIGURE_USAGE=0` before installation, setup or update to skip
+automatic hook registration. This leaves existing hooks in place. Individual
+host controls can disable them. Jev uninstall removes matching generated hooks.
+Use the same local telemetry file for all clients you want to monitor
 (default `~/.jev-dev/telemetry.jsonl`, override `JEV_TELEMETRY_FILE`).
 
 Check **Usage by agent** or `jev-dev dashboard --json` → `platformUsage.rows`.
@@ -38,26 +55,19 @@ These observations alone cannot establish savings or replace a paired run.
 
 ### Codex
 
-Merge this entry into the existing [Codex hooks](https://learn.chatgpt.com/docs/hooks)
-configuration in `$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`).
-Use a trusted installed executable on the hook's PATH, enable hooks and review
-the command in Codex. The user-level hook applies to every turn where enabled.
-
-```json
-{
-  "hooks": {
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "jev-dev efficiency capture" }] }
-    ]
-  }
-}
-```
+Jev registers an [MCP tool hook](https://learn.chatgpt.com/docs/hooks) in
+`$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`). Codex requires
+review of the new hook through `/hooks`. It calls `jev_capture_codex_usage` on
+the connected Jev MCP server with the session ID, turn ID and transcript path.
+Existing `jev-dev efficiency capture` command hooks are recognized. Inline
+hooks and conflicting definitions are left for review. Explicitly disabled
+hooks and `JEV_CODEX_USAGE="0"` are respected.
 
 The hook reads only the referenced local rollout under the Codex sessions
 directory and checks the session and turn IDs. Each turn uses a difference of
 cumulative counters, counting cached input and reasoning only once. A Stop
-before `task_complete` remains partial. For an in-progress view, set
-`JEV_CODEX_USAGE=1` in the Jev process. Where Codex also supplies
+before `task_complete` remains partial. Setup adds `JEV_CODEX_USAGE=1`
+to the Jev MCP environment. Where Codex also supplies
 `CODEX_THREAD_ID`, MCP context ranking and `context rank --json` can return
 `efficiencyReport.agentUsage`. The newest observation replaces earlier ones
 for that turn in the dashboard. Missing or inconsistent counters are rejected.
@@ -66,6 +76,20 @@ for that turn in the dashboard. Missing or inconsistent counters are rejected.
 as of 2026-12-18 for recognized models. It estimates uncached input, cached
 input and output separately. Speed, plan and billing adjustments can change
 actual charges. Balances and rate limits never count as debits.
+
+### Antigravity
+
+The [native Stop hook](https://antigravity.google/docs/hooks/) is registered
+in `~/.gemini/config/hooks.json` alongside other hooks. It runs the installed
+CLI with absolute paths. Keep that installation available. The collector
+accepts only the matching conversation's local `transcript.jsonl` under the
+documented App, CLI and IDE directories. It uses the latest explicit user
+turn and one completed planner response per step index. In the observed App
+and CLI format, `input_tokens` excludes `cache_read_tokens`. The collector
+adds them once, then includes `output_tokens`. These fields are version
+dependent. Missing counters stay unknown, incomplete coverage is flagged and
+no debit is inferred from transcript tokens. Where a client omits counters,
+the SDK or provider can supply an independent usage source.
 
 ### SDKs and completion hooks
 

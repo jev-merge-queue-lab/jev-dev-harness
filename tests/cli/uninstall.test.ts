@@ -10,6 +10,10 @@ describe("Uninstall CLI Command", () => {
   });
 
   it("handles execution safely without touching real filesystem", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "jev-remove-"));
+    const homeSpy = vi.spyOn(os, "homedir").mockReturnValue(home);
+    vi.stubEnv("CODEX_HOME", path.join(home, ".codex"));
+    vi.stubEnv("APPDATA", path.join(home, "roaming"));
     const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation(() => {});
     const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation(() => {});
@@ -22,5 +26,8 @@ describe("Uninstall CLI Command", () => {
     writeSpy.mockRestore();
     rmSpy.mockRestore();
     unlinkSpy.mockRestore();
+    homeSpy.mockRestore();
+    vi.unstubAllEnvs();
+    fs.rmdirSync(home);
   });
 });

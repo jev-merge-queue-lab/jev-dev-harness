@@ -153,12 +153,13 @@ The wizard guides you through:
 2. **API Key Input:** Securely paste your key (automatically validated with a live connection ping).
 3. **Global CLI Availability:** Automatically saves to `.env` and `~/.jev-dev/config.json`, making `jev-dev` commands available in **any directory on your system**.
 4. **Multi-Agent Auto-Configuration:** Automatically detects and registers the Jev MCP server across all installed coding agents on your machine:
-   * **Codex Desktop** (`~/.codex/config.toml`)
+   * **Codex Desktop** (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`)
    * **Claude Desktop** (`claude_desktop_config.json`)
-   * **Antigravity IDE** (`~/.gemini/antigravity/mcp_config.json`)
+   * **Antigravity** (`~/.gemini/config/mcp_config.json` and existing legacy profiles)
    * **Cursor** (`~/.cursor/mcp.json`)
    * **Windsurf** (`~/.codeium/windsurf/mcp_config.json`)
    * **Trae** (`~/.trae/mcp.json`)
+5. **Usage collection** runs during setup. Global npm installation and `jev-dev update` also synchronize existing Jev registrations. Restart clients, then review the Codex Stop hook under `/hooks`. Check `jev-dev doctor --json` for each client's collection mode. [See supported sources and opt-out](docs/jev/MULTI-HARNESS-USAGE.md#automatic-collection).
 
 ---
 
@@ -582,9 +583,9 @@ returns `efficiencyReport` with `--json`. No additional inference is required.
 
 ### 🌐 Live Telemetry Web Dashboard (`jev-dev dashboard`)
 
-**Usage by agent** groups Jev calls by client automatically. To include the
-host agent, [connect its usage source once](docs/jev/MULTI-HARNESS-USAGE.md#automatic-collection).
-Codex supports a Stop hook, SDK clients can pipe completion counters to
+**Usage by agent** groups Jev calls by client automatically.
+[Setup and upgrades](docs/jev/MULTI-HARNESS-USAGE.md#automatic-collection)
+register Codex and Antigravity Stop hooks. SDK clients can pipe completion counters to
 `jev-dev efficiency capture`, and clients with configurable endpoints can use
 the local proxy. Check `platformUsage` with `jev-dev dashboard --json`.
 The dashboard separates reported credits, Standard estimates and missing data.

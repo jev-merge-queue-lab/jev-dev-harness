@@ -14,7 +14,7 @@ export async function captureAgentUsage(options: { platform?: string }) {
     const event = recordTelemetryEvent({ type: "agent_usage", platform, agentUsage: sample,
       provider: sample.provider, latencyMs: 0 });
     if (!event) throw new Error("Failed to store counters");
-    console.log("{}");
+    console.log(sample.source === "antigravity" ? JSON.stringify({ decision: "allow" }) : "{}");
   } catch {
     // JSON errors and filesystem exceptions can contain prompts or private paths.
     console.error("Jev could not capture usage. Check hook input, session identifiers and local telemetry permissions.");

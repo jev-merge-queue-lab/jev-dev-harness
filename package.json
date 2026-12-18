@@ -8,7 +8,8 @@
     "schemaVersion": 1,
     "reasons": [
       "Default unpinned TypeSafe, OpenRouter and Vercel decisions to Jev 1.16",
-      "Show MCP usage, native price estimates, cache reuse and comparable agent credits separately"
+      "Show MCP usage, native price estimates, cache reuse and comparable agent credits separately",
+      "Configure local usage collection for detected Jev clients during setup and global upgrades"
     ],
     "requirements": [
       "Restart MCP and dashboard processes. Existing model pins remain in effect. Check tuned thresholds before migrating",
@@ -91,6 +92,7 @@
     "tag": "latest"
   },
   "scripts": {
+    "postinstall": "node bin/postinstall.js",
     "build": "tsc",
     "prepack": "npm run build",
     "prepublishOnly": "npm run release:check",
@@ -130,7 +132,8 @@
     "@typesafe-ai/sdk": "0.7.0",
     "commander": "^13.1.0",
     "cross-spawn": "^7.1.2",
-    "ignore": "^7.0.3"
+    "ignore": "^7.0.3",
+    "smol-toml": "1.9.1"
   },
   "devDependencies": {
     "@types/node": "^22.13.9",

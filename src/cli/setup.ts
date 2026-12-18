@@ -78,7 +78,7 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
       console.log("      🔗 Generate key: https://typesafe.ai (Dashboard: https://typesafe.ai/dashboard)");
       console.log("  [2] Vercel AI Gateway (Free Tier credits — access TypeSafe Jev via Vercel)");
       console.log("      🔗 Generate key: https://vercel.com/d/ai-gateway (Dashboard: https://vercel.com/dashboard)");
-      console.log("  [3] OpenRouter (Native Jev 1.14; optional explicit LLM emulation)");
+      console.log("  [3] OpenRouter (Native Jev; optional explicit LLM emulation)");
       console.log("      🔗 Generate key: https://openrouter.ai/keys (or https://openrouter.ai)");
       console.log("  [4] Offline / Deterministic Only (Heuristics & regex — no API key needed)\n");
 
@@ -196,16 +196,18 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
         apiKey = existingOpenRouterKey;
       }
 
+      const defaultModel = process.env.OPENROUTER_MODEL || existingEnvVars["OPENROUTER_MODEL"]
+        || process.env.TYPESAFE_DEFAULT_MODEL || existingEnvVars["TYPESAFE_DEFAULT_MODEL"]
+        || (existingGlobal.provider === "openrouter" ? existingGlobal.model : undefined) || DEFAULT_JEV_MODELS.openrouter;
       if (!model && !options.nonInteractive) {
-        const defaultModel = process.env.OPENROUTER_MODEL || existingEnvVars["OPENROUTER_MODEL"] || process.env.TYPESAFE_DEFAULT_MODEL || existingEnvVars["TYPESAFE_DEFAULT_MODEL"] || (existingGlobal.provider === "openrouter" ? existingGlobal.model : undefined) || "typesafe/jev-1.14";
         console.log(`\n🤖 Target Model for System One judgments (default: ${defaultModel})`);
-        console.log("   Native: typesafe/jev-1.14. Other model IDs explicitly enable uncalibrated LLM emulation.");
+        console.log(`   Native: ${DEFAULT_JEV_MODELS.openrouter}. Non-Jev models use uncalibrated LLM emulation.`);
         const modelInput = (
           await ask(rl, `Enter model slug (default: ${defaultModel}): `)
         ).trim();
         model = modelInput || defaultModel;
       } else if (!model) {
-        model = process.env.OPENROUTER_MODEL || existingEnvVars["OPENROUTER_MODEL"] || process.env.TYPESAFE_DEFAULT_MODEL || existingEnvVars["TYPESAFE_DEFAULT_MODEL"] || (existingGlobal.provider === "openrouter" ? existingGlobal.model : undefined) || "typesafe/jev-1.14";
+        model = defaultModel;
       }
     }
 
@@ -290,7 +292,7 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
             provider === "vercel"
               ? `JEV_PROVIDER = "vercel"\nAI_GATEWAY_API_KEY = "${apiKey || ""}"\nVERCEL_MODEL = "${model || DEFAULT_JEV_MODELS.vercel}"`
               : provider === "openrouter"
-              ? `JEV_PROVIDER = "openrouter"\nOPENROUTER_API_KEY = "${apiKey || ""}"\nOPENROUTER_MODEL = "${model || "typesafe/jev-1.14"}"`
+              ? `JEV_PROVIDER = "openrouter"\nOPENROUTER_API_KEY = "${apiKey || ""}"\nOPENROUTER_MODEL = "${model || DEFAULT_JEV_MODELS.openrouter}"`
               : `JEV_PROVIDER = "typesafe"\nTYPESAFE_API_KEY = "${apiKey || ""}"\nTYPESAFE_DEFAULT_MODEL = "${model || DEFAULT_JEV_MODELS.typesafe}"`
           }\n\n[mcp_servers.jev_dev.tools.jev_rank_context]\napproval_mode = "approve"\n\n[mcp_servers.jev_dev.tools.jev_guard_check]\napproval_mode = "approve"\n\n[mcp_servers.jev_dev.tools.jev_review_patch]\napproval_mode = "approve"\n\n[mcp_servers.jev_dev.tools.jev_lint_semantic]\napproval_mode = "approve"\n`;
           fs.appendFileSync(codexConfigPath, tomlSnippet, "utf8");

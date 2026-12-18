@@ -4,6 +4,7 @@ import * as os from "os";
 import { EventEmitter } from "events";
 import type { compareCodexRuns } from "./usage-comparison.js";
 import { roundUsd } from "./efficiency.js";
+import type { DecisionUsage } from "./typesafe-client.js";
 
 export type TelemetryEventType =
   | "context_rank"
@@ -112,6 +113,9 @@ export interface TelemetrySummary {
     outputTokens: number | null;
     reportedCostUsd: number | null;
     costedRequests: number;
+    estimatedCostUsd: number | null;
+    estimatedDiscountUsd: number | null;
+    estimatedRequests: number;
   };
   avgLatencyMs: number;
   p95LatencyMs: number;
@@ -161,6 +165,11 @@ export interface TelemetryMetrics {
   decisionModels?: string[];
   reportedCostUsd?: number;
   costedRequests?: number;
+  estimatedCostUsd?: number;
+  estimatedDiscountUsd?: number;
+  estimatedRequests?: number;
+  cachedInputTokens?: number;
+  cachedInputRequests?: number;
   initialCandidates: number;
   filteredCandidates: number;
   scanPartial?: boolean;
@@ -190,6 +199,11 @@ export class TelemetryCollector {
   decisionModels = new Set<string>();
   reportedCostUsd = 0;
   costedRequests = 0;
+  estimatedCostUsd = 0;
+  estimatedDiscountUsd = 0;
+  estimatedRequests = 0;
+  cachedInputTokens = 0;
+  cachedInputRequests = 0;
   private startTime: number = Date.now();
   private endTime?: number;
 
@@ -234,6 +248,19 @@ export class TelemetryCollector {
     this.tokensReceived = this.tokensReceived === null || outputTokens === null ? null : this.tokensReceived + outputTokens;
   }
 
+  recordResponse(usage: DecisionUsage): void {
+    this.validatedResponses++;
+    this.addTokens(usage.inputTokens, usage.outputTokens);
+    if (usage.costUsd !== undefined) {
+      this.reportedCostUsd = roundUsd(this.reportedCostUsd + usage.costUsd);
+      this.costedRequests++;
+    } else if (usage.priceEstimate) {
+      this.estimatedCostUsd = roundUsd(this.estimatedCostUsd + usage.priceEstimate.costUsd);
+      this.estimatedDiscountUsd = roundUsd(this.estimatedDiscountUsd + usage.priceEstimate.discountUsd);
+      this.estimatedRequests++;
+    }
+  }
+
   setFallback(used: boolean, reason?: string): void {
     this.fallbackUsed = used;
     this.fallbackReason = reason;
@@ -271,6 +298,11 @@ export class TelemetryCollector {
       decisionModels: [...this.decisionModels].sort(),
       reportedCostUsd: this.costedRequests > 0 ? roundUsd(this.reportedCostUsd) : undefined,
       costedRequests: this.costedRequests,
+      estimatedRequests: this.estimatedRequests,
+      estimatedCostUsd: this.estimatedRequests ? this.estimatedCostUsd : undefined,
+      estimatedDiscountUsd: this.estimatedRequests ? this.estimatedDiscountUsd : undefined,
+      cachedInputRequests: this.cachedInputRequests,
+      cachedInputTokens: this.cachedInputRequests ? this.cachedInputTokens : undefined,
       filteredCandidates: this.filteredCandidates,
       evaluatedByJev: this.evaluatedByJev,
       tokensSent: this.tokensSent,
@@ -545,6 +577,7 @@ export function getTelemetrySummary(): TelemetrySummary {
     scope: "context_rank_validated_responses", eventsWithUsage: 0, eventsWithoutUsage: 0,
     newModelCalls: 0, validatedResponses: 0, inputTokens: 0, outputTokens: 0,
     reportedCostUsd: null, costedRequests: 0,
+    estimatedCostUsd: null, estimatedDiscountUsd: null, estimatedRequests: 0,
   };
   let totalLatency = 0;
   const latencies: number[] = [];
@@ -611,6 +644,11 @@ export function getTelemetrySummary(): TelemetrySummary {
         if ((metrics.costedRequests ?? 0) > 0 && metrics.reportedCostUsd !== undefined) {
           usage.reportedCostUsd = roundUsd((usage.reportedCostUsd ?? 0) + metrics.reportedCostUsd);
           usage.costedRequests += metrics.costedRequests!;
+        }
+        if (metrics.estimatedRequests && metrics.estimatedCostUsd !== undefined) {
+          usage.estimatedCostUsd = roundUsd((usage.estimatedCostUsd ?? 0) + metrics.estimatedCostUsd);
+          usage.estimatedDiscountUsd = roundUsd((usage.estimatedDiscountUsd ?? 0) + (metrics.estimatedDiscountUsd ?? 0));
+          usage.estimatedRequests += metrics.estimatedRequests;
         }
       } else usage.eventsWithoutUsage++;
       contextStats.totalRankings++;

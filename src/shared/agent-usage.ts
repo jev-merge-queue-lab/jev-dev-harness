@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { roundUsd } from "./efficiency.js";
+import { roundUsageAmount, roundUsd } from "./efficiency.js";
 
 export type AgentUsageFormat = "normalized" | "openai-chat" | "openai-responses" | "anthropic" | "gemini" | "cursor-event";
 export interface AgentTokenUsage {
@@ -118,6 +118,35 @@ function cost(value: unknown): number | null {
   return value;
 }
 
+export interface AgentCredits {
+  provider: string;
+  unit: string;
+  amount: number;
+}
+
+function parseCredits(value: unknown, provider: string): AgentCredits | null {
+  if (value == null) return null;
+  const { unit, amount } = obj(value);
+  if (typeof unit !== "string" || !/^[\w.-]{1,64}$/.test(unit)
+      || typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount > Number.MAX_SAFE_INTEGER) {
+    throw new Error("Invalid reported credits");
+  }
+  return { provider, unit, amount };
+}
+
+/** A subtotal across different credit systems or incomplete intervals is meaningless. */
+export function sumAgentCredits(values: (AgentCredits | null)[]): AgentCredits | null {
+  const first = values[0];
+  if (!first) return null;
+  let amount = 0;
+  for (const credits of values) {
+    if (!credits || credits.provider !== first.provider || credits.unit !== first.unit) return null;
+    amount += credits.amount;
+    if (amount > Number.MAX_SAFE_INTEGER) throw new Error("Reported credits overflow");
+  }
+  return { ...first, amount: roundUsageAmount(amount) };
+}
+
 /** Bridge contract for hooks, IDE extensions, CLI exporters and BYOK clients. */
 export function parseAgentUsage(value: unknown) {
   const raw = obj(value);
@@ -156,7 +185,8 @@ export function parseAgentUsage(value: unknown) {
       if (!Number.isFinite(reportedCostUsd)) throw new Error("Reported cost overflow");
       costedRequests++;
     }
-    return { requestId, provider, format: "normalized" as const, usage, costUsd: reported };
+    return { requestId, provider, format: "normalized" as const, usage, costUsd: reported,
+      credits: parseCredits(event.credits, provider) };
   });
   const usage = raw.coverage === "complete" ? totals : unknownAgentUsage();
   return { schemaVersion: 1 as const, kind: "agent_usage" as const, status: "completed" as const,
@@ -165,6 +195,8 @@ export function parseAgentUsage(value: unknown) {
     model, effort: label(raw.effort, "reasoning configuration"), startedAt, endedAt,
     jevCallsObserved: raw.jevCallsObserved, includesJevUsage: false as const,
     coverage: raw.coverage, events, usage, reportedUsage: reportedTotals, missingUsage,
+    agentCredits: raw.coverage === "complete" ? sumAgentCredits(events.map(event => event.credits)) : null,
+    creditCoverage: { creditedRequests: events.filter(event => event.credits !== null).length, requests: events.length },
     costCoverage: { costedRequests, requests: events.length }, reportedCostUsd,
     verification: "reported_usage_not_independently_verified" };
 }

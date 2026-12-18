@@ -1,9 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { buildContextEfficiencyReport, roundUsd } from "../../src/shared/efficiency.js";
+import { buildContextEfficiencyReport, estimateJevPrice, roundUsd } from "../../src/shared/efficiency.js";
 import { TelemetryCollector } from "../../src/shared/telemetry.js";
 import { getAgentRuleContent } from "../../src/cli/doctor.js";
 
 describe("Factual efficiency reports", () => {
+  it("uses the resolved model and UTC request date for native TypeSafe price estimates", () => {
+    const launch = Date.UTC(2026, 11, 16);
+    const expiry = Date.UTC(2027, 0, 1);
+    const price = (at: number, model = "jev-1.16.0", url = "https://api.typesafe.ai") =>
+      estimateJevPrice("typesafe", url, model, 1_000_000, at);
+    expect(price(launch)).toEqual({ costUsd: 0.021, discountUsd: 0.021 });
+    expect(price(expiry - 1, undefined, "https://api.us.typesafe.ai/")?.costUsd).toBe(0.0231);
+    expect(price(expiry)).toEqual({ costUsd: 0.042, discountUsd: 0 });
+    expect(price(launch, "jev-1.14.0")?.costUsd).toBe(0.042);
+    expect(price(launch, "jev-latest")).toBeUndefined();
+    expect(price(launch, undefined, "https://api.typesafe.ai.example.com")).toBeUndefined();
+    expect(estimateJevPrice("vercel", "https://api.typesafe.ai", "jev-1.16.0", 10, launch)).toBeUndefined();
+    expect(estimateJevPrice("typesafe", "https://api.typesafe.ai", "jev-1.16.0", null, launch)).toBeUndefined();
+  });
+  it("keeps a reported zero separate from estimated responses, failures and cache hits", () => {
+    const collector = new TelemetryCollector();
+    collector.newModelCalls = 4;
+    collector.cacheHits = 2;
+    const usage = { inputTokens: 100, outputTokens: null, priceEstimate: { costUsd: 0.0000021, discountUsd: 0.0000021 } };
+    collector.recordResponse(usage);
+    collector.recordResponse({ ...usage, costUsd: 0 });
+    collector.recordResponse({ inputTokens: null, outputTokens: 10 });
+    expect(buildContextEfficiencyReport(collector.getMetrics())).toMatchObject({
+      reportedCostUsd: 0, costCoverage: { costedRequests: 1, newModelCalls: 4 },
+      priceEstimate: { costUsd: 0.0000021, discountVsStandardUsd: 0.0000021, requests: 1 },
+      cacheReuse: { hitsWithInput: 0, originalInputTokens: null },
+      tokenSavings: null, moneySavings: null, validatedResponses: 3,
+    });
+  });
   it("reports full cache without new calls, charges, savings or audits", () => {
     const collector = new TelemetryCollector();
     Object.assign(collector, { initialCandidates: 5086, filteredCandidates: 116,

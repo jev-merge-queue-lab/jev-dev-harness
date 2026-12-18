@@ -1,4 +1,4 @@
-import { buildContextEfficiencyReport, FACTUAL_EFFICIENCY_INSTRUCTION } from "../shared/efficiency.js";
+import { buildContextEfficiencyReport, buildModelUsageReport, FACTUAL_EFFICIENCY_INSTRUCTION } from "../shared/efficiency.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -12,7 +12,7 @@ import { rankTools } from "../tool-ranker/index.js";
 import { reviewPatchPipeline } from "../patch-reviewer/index.js";
 import { lintSemantic } from "../semantic-linter/index.js";
 import { guardCheck } from "../tool-guard/index.js";
-import { recordTelemetryEvent, detectPlatform } from "../shared/telemetry.js";
+import { recordTelemetryEvent, detectPlatform, TelemetryCollector } from "../shared/telemetry.js";
 import { getHarnessVersion } from "../shared/version.js";
 import { createUpdateNotifier } from "../shared/update-checker.js";
 import { compareUsageRuns, importCodexUsage } from "../shared/usage-comparison.js";
@@ -223,6 +223,7 @@ export function createMcpServer(): Server {
       clientName: server.getClientVersion()?.name,
     });
 
+    const usage = new TelemetryCollector();
     const response = await withMeasurementRun(args.measurementRunId === undefined ? undefined : String(args.measurementRunId), async () => {
     try {
       switch (name) {
@@ -302,6 +303,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               initialToolsCount: result.metrics.initialTools,
               selectedToolsCount: result.selected.length,
               prunedToolsCount: result.pruned.length,
@@ -350,6 +352,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               status: result.allowed ? "ALLOWED" : (result.requiresConfirmation ? "CONFIRMATION_REQUIRED" : "BLOCKED"),
               fallbackUsed: result.fallbackUsed,
               category: result.category,
@@ -402,6 +405,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               fallbackUsed: result.fallbackUsed,
               diffAuditedIn: `${result.latencyMs}ms`,
               riskScore: `${result.riskScore}/100`,
@@ -448,6 +452,7 @@ export function createMcpServer(): Server {
           const responseWithEfficiency = {
             ...result,
             efficiencyReport: {
+              ...buildModelUsageReport(usage.getMetrics()),
               status: result.passed ? "PASSED" : "VIOLATIONS_FOUND",
               violationsCount: result.failedRules,
               latencyMs: result.latencyMs,
@@ -480,7 +485,7 @@ export function createMcpServer(): Server {
         ],
       };
     }
-    });
+    }, name === "jev_rank_context" ? undefined : usage);
     const update = await nextUpdateNotice();
     // Keep the tool's first JSON content block intact; display-only notice, no auto-update instructions.
     if (update) return { ...response, content: [...response.content, {

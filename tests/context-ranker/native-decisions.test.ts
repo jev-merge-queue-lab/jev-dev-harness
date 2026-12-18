@@ -76,6 +76,10 @@ describe("Context decision cache and budget", () => {
     expect(first.toMetrics().reportedCostUsd).toBe(0.001);
     expect(second.toMetrics().reportedCostUsd).toBeUndefined();
     expect(second.toMetrics().tokensSent).toBe(0);
+    expect(buildContextEfficiencyReport(second.toMetrics())).toMatchObject({
+      cacheReuse: { originalInputTokens: 100, hitsWithInput: 1 }, priceEstimate: null,
+      tokenSavings: null, moneySavings: null,
+    });
     expect(first.toMetrics().newModelCalls).toBe(1);
     expect(second.toMetrics().newModelCalls).toBe(0);
     expect(second.toMetrics().costedRequests).toBe(0);

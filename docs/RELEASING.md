@@ -1,18 +1,18 @@
 # Publishing a stable release
 
-## Current release: 0.2.20
+## Release target 0.2.23
 
-Harness 0.2.20 requires Node.js 22+ and retains TypeSafe SDK 0.7.0.
+Harness 0.2.23 requires Node.js 22+ and retains TypeSafe SDK 0.7.0.
 MCP SDK is on the patched 1.32.2 line; development uses Vitest 4.1.12
 and Vite 6.4.6 to retain the Node 22 baseline. Use supported Node 22 LTS or Node 24+
 for development; the test toolchain excludes the end-of-life Node 23 release. New unpinned
-configurations default to Jev 1.14 using provider-specific IDs; explicit pins remain.
+configurations default to Jev 1.16 using provider-specific IDs. Explicit pins remain.
 Reported USD sums/deltas normalize IEEE-754 decimal drift via `roundUsd`, and
 multi-rollout usage comparisons validate every rollout against the baseline reference.
 The separate, opt-in Antigravity to Codex MCP transport preview does not run a worker or change the default JEV MCP server.
 The `delegate review` bridge uses only the existing offline lexical guard and
 never invokes a model or grants execution permission. See
-`docs/jev/JEV-0.2.16-DEFAULTS.md` and `docs/jev/DELEGATED-REVIEW.md`.
+the [model defaults](../README.md#jev-116-defaults) and `docs/jev/DELEGATED-REVIEW.md`.
 Merge, tags, GitHub releases and npm publication require their applicable approvals.
 Run the validation procedure below on the clean tagged release commit.
 

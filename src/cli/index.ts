@@ -26,6 +26,7 @@ import { recordTelemetryEvent } from "../shared/telemetry.js";
 import { getHarnessVersion } from "../shared/version.js";
 import { beginMeasurement, finishMeasurement } from "../shared/measurement-ledger.js";
 import { compareUsageRuns, importCodexUsage, listCodexUsage } from "../shared/usage-comparison.js";
+import { buildContextEfficiencyReport } from "../shared/efficiency.js";
 import { importAgentUsage, exportAgentUsage } from "../shared/agent-usage.js";
 
 export function createCli(): Command {
@@ -174,7 +175,7 @@ export function createCli(): Command {
         });
 
         if (options.json) {
-          console.log(JSON.stringify(result, null, 2));
+          console.log(JSON.stringify({ ...result, efficiencyReport: buildContextEfficiencyReport(result.metrics) }, null, 2));
           return;
         }
 
@@ -220,6 +221,12 @@ export function createCli(): Command {
         console.log(`  New logical model calls: ${result.metrics.newModelCalls === 0 ? "none" : result.metrics.newModelCalls}`);
         console.log(`  LLM emulation:     ${result.metrics.evaluatedByLlm ?? 0}`);
         console.log(`  Reported cost USD: ${result.metrics.reportedCostUsd ?? "unavailable"} (${result.metrics.costedRequests ?? 0} priced responses)`);
+        if (result.metrics.estimatedRequests) {
+          console.log(`  Estimated list price USD: ${result.metrics.estimatedCostUsd} (${result.metrics.estimatedRequests} responses without a reported cost, estimated discount USD ${result.metrics.estimatedDiscountUsd} vs standard rate)`);
+        }
+        if (result.metrics.cachedInputRequests) {
+          console.log(`  Original input tokens reused: ${result.metrics.cachedInputTokens} (${result.metrics.cachedInputRequests}/${result.metrics.cacheHits} hits with usage)`);
+        }
         console.log(`  Tokens (in/out):   ${result.metrics.tokensSent ?? "not informed"} / ${result.metrics.tokensReceived ?? "not informed"}`);
         console.log(`  Cache hits/misses: ${result.metrics.cacheHits} / ${result.metrics.cacheMisses}`);
         console.log(`  Total latency:     ${result.metrics.latencyMs}ms`);

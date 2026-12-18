@@ -14,7 +14,7 @@ vi.mock("node:readline", () => ({ default: { createInterface: () => ({ close: vi
 vi.mock("../../src/cli/doctor.js", () => ({ getAgentRuleContent: () => "synthetic rules" }));
 vi.mock("../../src/shared/ignore.js", () => ({ ensureGitignoreJevCache: () => ({ ignored: true }) }));
 vi.mock("../../src/shared/typesafe-client.js", () => ({
-  DEFAULT_JEV_MODELS: { typesafe: "jev-1.14.0", openrouter: "typesafe/jev-1.14", vercel: "typesafe-ai/jev-1.14.0" },
+  DEFAULT_JEV_MODELS: { typesafe: "jev-1.16.0", openrouter: "typesafe/jev-1.16", vercel: "typesafe-ai/jev-1.16.0" },
   normalizeTypeSafeModel: (model: string) => model === "typesafe/jev-1.13" ? "jev-1.13.0" : model,
   noul: () => ({}),
   SafeJevClient: class { constructor(options: unknown) { state.constructors(options); } systemOne = state.request; },
@@ -51,7 +51,7 @@ describe("setup model persistence without real filesystem or network", () => {
   it("does not transplant another provider model when configuring TypeSafe", async () => {
     state.files.set(globalFile, JSON.stringify({ provider: "openrouter", model: "another-provider-model" }));
     await runSetupWizard({ provider: "typesafe", key: "synthetic-test-key", nonInteractive: true });
-    expect(JSON.parse(state.files.get(globalFile)!)).toMatchObject({ provider: "typesafe", model: "jev-1.14.0" });
+    expect(JSON.parse(state.files.get(globalFile)!)).toMatchObject({ provider: "typesafe", model: "jev-1.16.0" });
   });
   it("preserves a saved TypeSafe legacy version pin with native normalization", async () => {
     state.files.set(globalFile, JSON.stringify({ provider: "typesafe", model: "typesafe/jev-1.13" }));

@@ -113,7 +113,7 @@ Ao concluir qualquer tarefa de código, análise ou modificação em qualquer ID
 - **Contexto:** entradas visitadas, excluindo o conteúdo de diretórios ignorados; candidatos após filtros e avaliados; arquivos selecionados. Se a varredura for parcial, informe que arquivos relevantes podem não ter sido visitados e complemente a busca quando necessário. Se a chamada falhar ou expirar, informe isso sem inventar contagens ou causa.
 - **Modelo e uso:** provider/modelo, cache, chamadas novas, tokens e custo reportados com cobertura. O uso abrange respostas validadas e pode excluir retries e falhas. Ausente: não informado.
 - **Execução:** latência medida; fallback e motivo quando retornados; verificações executadas com escopo e resultado. Cache e heurística não são inferência nova.
-- **Economia de tokens/dinheiro:** não medida sem comparação válida com baseline.
+- **Economia da tarefa** permanece não medida sem comparação válida com baseline. Com um manifesto válido, use jev_compare_usage e informe separadamente a diferença do agente, o saldo após o consumo do Jev, os créditos comparáveis e os custos documentados. Identifique estimativas de tabela, descontos e tokens reutilizados pelo cache em separado.
 \`\`\`
 `;
 }

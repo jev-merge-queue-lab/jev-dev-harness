@@ -6,7 +6,7 @@ import { SafeJevClient, type JevProvider } from "../../src/shared/typesafe-clien
 
 // Constructor-only contract tests. No real config, credentials, SDK request or network.
 const providers: JevProvider[] = ["typesafe", "openrouter", "vercel"];
-const defaults = { typesafe: "jev-1.14.0", openrouter: "typesafe/jev-1.14", vercel: "typesafe-ai/jev-1.14.0" };
+const defaults = { typesafe: "jev-1.16.0", openrouter: "typesafe/jev-1.16", vercel: "typesafe-ai/jev-1.16.0" };
 const pins = { typesafe: "jev-1.13.0", openrouter: "typesafe/jev-1.13", vercel: "typesafe-ai/jev-1.13.0" };
 let dir: string;
 let configFile: string;
@@ -31,8 +31,8 @@ afterEach(() => {
   }
 });
 
-describe("0.2.16 model selection and cache isolation (offline)", () => {
-  it.each(providers)("pins the new %s default to 1.14", provider => {
+describe("Jev model selection and cache isolation (offline)", () => {
+  it.each(providers)("pins the new %s default to 1.16", provider => {
     const c = client(provider);
     expect(c.modelName).toBe(defaults[provider]);
     expect(c.decisionMode).toBe("jev");
@@ -46,6 +46,13 @@ describe("0.2.16 model selection and cache isolation (offline)", () => {
   it.each(providers)("honors the %s config pin when no model override exists", provider => {
     config({ provider, model: pins[provider] });
     expect(client(provider).modelName).toBe(pins[provider]);
+  });
+  it.each(providers)("retains %s 1.14 pins and isolates their cached decisions", provider => {
+    const current = client(provider);
+    const model = defaults[provider].replace("1.16", "1.14");
+    config({ provider, model });
+    expect(client(provider).modelName).toBe(model);
+    expect(client(provider).cacheIdentity).not.toBe(current.cacheIdentity);
   });
   it.each(providers)("environment model takes precedence over %s config", provider => {
     config({ provider, model: pins[provider] });
@@ -87,6 +94,9 @@ describe("0.2.16 model selection and cache isolation (offline)", () => {
 });
 
 describe("legacy model spellings and explicit aliases", () => {
+  it.each(["jev-1.16", "jev-1.16.0", "typesafe/jev-1.16", "typesafe/jev-1.16.0"])("normalizes native model %s", model => {
+    expect(client("typesafe", { defaultModel: model }).modelName).toBe("jev-1.16.0");
+  });
   it.each(["jev-1.13", "jev-1.13.0", "typesafe/jev-1.13", "typesafe/jev-1.13.0"])("normalizes native pin %s without promoting version", model => {
     expect(client("typesafe", { defaultModel: model }).modelName).toBe("jev-1.13.0");
   });

@@ -177,14 +177,16 @@ describe("Telemetry Module", () => {
     };
     recordTelemetryEvent({ type: "context_rank", task: "Partial cost", initialCandidates: 10,
       selectedFiles: 2, reductionPct: 80, latencyMs: 10,
-      decisionMetrics: decisionMetrics as any });
+      decisionMetrics: { ...decisionMetrics, estimatedRequests: 1, estimatedCostUsd: 0.000001,
+        estimatedDiscountUsd: 0.000001 } as any });
     recordTelemetryEvent({ type: "context_rank", task: "Cached", initialCandidates: 10,
       selectedFiles: 2, reductionPct: 80, latencyMs: 10,
       decisionMetrics: { ...decisionMetrics, newModelCalls: 0, validatedResponses: 0,
         tokensSent: 0, tokensReceived: 0, reportedCostUsd: undefined, costedRequests: 0 } as any });
     expect(getTelemetrySummary().usage).toMatchObject({ newModelCalls: 2,
       validatedResponses: 2, inputTokens: 500, outputTokens: 30,
-      reportedCostUsd: 0.0001, costedRequests: 1, eventsWithUsage: 2 });
+      reportedCostUsd: 0.0001, costedRequests: 1, eventsWithUsage: 2, estimatedRequests: 1,
+      estimatedCostUsd: 0.000001, estimatedDiscountUsd: 0.000001 });
     let receivedEvent: TelemetryEvent | null = null;
     const listener = (event: TelemetryEvent) => {
       receivedEvent = event;

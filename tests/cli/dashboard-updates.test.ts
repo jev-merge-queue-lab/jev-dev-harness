@@ -21,8 +21,28 @@ function dashboard(storage = new Map<string, string>()) {
   const end = html.indexOf("    // Init & Language Auto-detection", start);
   if (start < 0 || end < 0) throw new Error("Dashboard update script missing");
   vm.runInContext(html.slice(start, end), context);
+  vm.runInContext(html.slice(html.indexOf("    function renderEfficiency("), html.indexOf("    function updateTelemetryUi(")), context);
   return { context, elements, storage, run: (code: string) => vm.runInContext(code, context) };
 }
+describe("Dashboard efficiency", () => {
+  it("shows the latest signed differences, distinguishes scope and clears stale numbers", () => {
+    const ui = dashboard();
+    const value = (id: string) => ui.elements.get(id).textContent;
+    ui.context.pair = { taskId: "<b>example</b>", agentTokenDelta: 100, pipelineTokenDelta: -40, moneyDeltaUsd: 0 };
+    ui.run("renderEfficiency({ latestComparison: pair }, 'pt')");
+    expect(value("metricTokensSaved")).toBe("-40");
+    expect(value("metricTokensSavedSub")).toContain("Agente e Jev · <b>example</b>");
+    expect(value("metricDollarsSaved")).toBe("US$ 0");
+    ui.run("renderEfficiency({ latestComparison: { agentTokenDelta: 0, taskId: 'task' } }, 'en')");
+    expect(value("metricTokensSaved")).toBe("0");
+    expect(value("metricTokensSavedSub")).toContain("Agent only");
+    expect(value("metricDollarsSaved")).toBe("Not measured");
+    ui.run("renderEfficiency({ usage: { eventsWithUsage: 1, eventsWithoutUsage: 0, inputTokens: 100, outputTokens: 20, costedRequests: 0, newModelCalls: 1, estimatedRequests: 1, estimatedCostUsd: 0.0000021, estimatedDiscountUsd: 0.0000021 } }, 'en')");
+    expect(value("metricTokensSaved")).toBe("Not measured");
+    expect(value("measuredUsage")).toContain("Estimated list price of US$ 0.0000021 (1/1)");
+    expect(value("metricDollarsSaved")).toBe("Not measured");
+  });
+});
 describe("Dashboard update notice", () => {
   it("renders shared text safely, persists dismissal and shows a different release", () => {
     const ui = dashboard();

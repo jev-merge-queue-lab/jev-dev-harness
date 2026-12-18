@@ -36,6 +36,7 @@ Illustrative structure; numbers below are not measurements of your task:
   "includesJevUsage": false, "jevCallsObserved": true,
   "events": [{
     "requestId": "actual-provider-request-id", "provider": "actual-provider",
+    "credits": { "unit": "plan-a", "amount": 0.25 },
     "format": "openai-responses",
     "usage": { "input_tokens": 100, "output_tokens": 20, "total_tokens": 120 }
   }]
@@ -72,6 +73,22 @@ Usage formats:
 Optional `costUsd` must come from a reported charge. Cost coverage is returned as
 costed/captured requests. A partial sum is not a full bill. Monetary comparisons
 still require matching complete billing receipts, never prices inferred from tokens.
+
+Optional `events[].credits` records credits actually charged for that request.
+Supply a nonnegative numeric `amount` and a stable `unit` identifying the credit
+system and plan (1–64 letters, digits, dots, underscores or hyphens). Omit
+the field when unavailable. Never substitute a remaining account balance,
+quota percentage or token-to-credit conversion. The normalized export retains
+each reported amount and `creditCoverage`. A complete interval also exposes
+`agentCredits` when every request has credits in the same unit from one provider.
+
+Run `jev-dev efficiency compare --manifest comparison.json --json` or call
+`jev_compare_usage` with `manifestPath`. The [comparison workflow](MEASURED-USAGE.md)
+describes the required validation receipts and optional Jev ledger.
+`agentCreditDelta.amount` is baseline minus treatment for matching, fully covered
+agent credits only. A negative result means higher usage with Jev. A missing or
+incompatible source leaves the difference null. Native Codex token snapshots
+alone cannot establish a credit charge. The ledger tracks Jev separately.
 
 ## Hooks and extensions
 

@@ -123,7 +123,7 @@ release does not by itself publish a package to npm.
    * 👉 **Generate API Key:** [https://vercel.com/d/ai-gateway](https://vercel.com/d/ai-gateway) (Vercel Dashboard → AI Gateway → API Keys)
    * Automatically activated when `AI_GATEWAY_API_KEY` (or `VERCEL_AI_GATEWAY_KEY` / `VERCEL_OIDC_TOKEN`) is configured.
 3. **OpenRouter (Native Jev & Explicit LLM Emulation)**:
-   * Defaults to `typesafe/jev-1.14` through `/api/v1/systemone`, with runtime validation and a bounded deadline. Existing explicit model settings are preserved.
+   * Defaults to `typesafe/jev-1.16` through `/api/v1/systemone`, with runtime validation and a bounded deadline. Existing explicit model settings are preserved.
    * Other explicitly selected models use chat emulation and are labeled separately. Jev failures return deterministic fallback, never a silent model switch.
    * See [native OpenRouter setup, cache, metrics and evaluation](docs/jev/OPENROUTER-NATIVE.md).
    * 👉 **Generate API Key:** [https://openrouter.ai/keys](https://openrouter.ai/keys)
@@ -557,14 +557,27 @@ interrupt a blocked operation; scoring and model calls have separate timing.
 
 When an AI coding agent (such as **Codex**, **Antigravity**, **Claude Code**, **Cline**, or **Cursor**) invokes `jev_rank_context`, `jev_guard_check`, or `jev_review_patch`, the MCP server automatically returns real-time efficiency metrics (`efficiencyReport`) along with agent instructions. 
 
-Agents report observed counts and usage, distinguishing unknown savings from measured execution:
+Context and tool ranking, guard, review and lint MCP reports show logical calls,
+validated responses, token coverage and reported charges. The context CLI also
+returns `efficiencyReport` with `--json`. No additional inference is required.
+
+- `reportedCostUsd` only includes provider-reported charges. A reported zero counts.
+- `priceEstimate` applies [public TypeSafe rates](https://docs.typesafe.ai/models)
+  to native 1.13, 1.14 and 1.16 responses with input tokens and no cost. It uses
+  the resolved model, request start time (UTC) and the 1.1× US endpoint rate.
+  The Jev 1.16 launch rate is $0.021 per million input tokens through December 31,
+  2026, then $0.042. Output is free. `discountVsStandardUsd` compares prices for
+  the same input. Gateways, unknown models and custom endpoints receive no estimate.
+  Actual charges depend on your account.
+- `cacheReuse.originalInputTokens` counts the original input of reused decisions
+  with recorded usage. Older entries can lack counters. Reuse adds no new usage.
 
 ```markdown
 ### ⚡ Eficiência Jev
 - **Contexto:** entradas visitadas, excluindo o conteúdo de diretórios ignorados; candidatos após filtros e avaliados; arquivos selecionados. Entradas não são necessariamente arquivos. Em falha ou timeout, relate o ocorrido sem inventar contagens ou causa.
 - **Modelo e uso:** provider/modelo, cache, chamadas novas, tokens reportados e custo com cobertura; uso limitado a respostas validadas, podendo excluir retries e falhas; custo ausente: não informado.
 - **Execução:** latência, fallback e motivo quando retornados; verificações executadas com escopo e resultado.
-- **Economia de tokens/dinheiro:** não medida sem baseline válido.
+- A economia da tarefa exige uma comparação válida. Separe o consumo do agente, o custo adicional do Jev, os créditos informados e o desconto de tabela.
 ```
 
 ### 🌐 Live Telemetry Web Dashboard (`jev-dev dashboard`)
@@ -582,13 +595,12 @@ For Antigravity, TRAE, Cursor, VS Code extensions and other CLIs, use the
 Main-agent usage requires an actual export/hook or configurable provider endpoint;
 the MCP connection alone cannot measure private client inference.
 
-For the SDK 0.7 migration, nullable token contract and the controlled Jev 1.14
-smoke evaluation, see [model evaluation](docs/jev/JEV-1.14-EVALUATION.md).
-That evaluation records the earlier 1.13 default decision. Since harness 0.2.16,
-new unpinned configurations default to Jev 1.14; existing explicit model pins
-are preserved. See [current model defaults and compatibility](docs/jev/JEV-0.2.16-DEFAULTS.md).
-
-Inspect observed usage, cache reuse and recorded operations. Token/money savings have no measured baseline.
+The dashboard uses the most recently imported pair. Positive differences mean
+lower consumption with Jev. The token card includes Jev overhead with a complete
+ledger and labels agent-only results otherwise. The cost card requires complete
+USD receipts for both runs. Re-importing a pair never multiplies the difference.
+The comparison summary shows agent credits when both exports cover all requests
+with the same provider and unit.
 
 Launch the live telemetry web dashboard anytime:
 
@@ -629,7 +641,7 @@ Create a `.env` file or export environment variables:
 | `AI_GATEWAY_API_KEY` | Vercel AI Gateway API key (enables TypeSafe Jev via Vercel AI Gateway). |
 | `OPENROUTER_API_KEY` | OpenRouter API key (native Jev by default; other explicitly selected models use LLM emulation). |
 | `JEV_PROVIDER` | Force provider: `typesafe`, `vercel`, or `openrouter`. |
-| `OPENROUTER_MODEL` | Custom OpenRouter model slug (unpinned default: `typesafe/jev-1.14`). |
+| `OPENROUTER_MODEL` | Custom OpenRouter model slug (unpinned default: `typesafe/jev-1.16`). |
 | `OPENROUTER_EFFORT` | Reasoning effort for supported models (`low`, `medium`, `high`). |
 
 ---
@@ -690,12 +702,28 @@ jev-dev uninstall --purge --global --rules
 This project is licensed under the [MIT License](LICENSE).
 
 
-### Jev 1.14 defaults in 0.2.16
+### Jev 1.16 defaults
 
-New unpinned configurations use `jev-1.14.0` (TypeSafe), `typesafe/jev-1.14`
-(OpenRouter), or `typesafe-ai/jev-1.14.0` (Vercel). Existing explicit model settings
-are retained. The change is an owner-selected default, not a benchmark superiority
-claim. See [model defaults, pins and compatibility](docs/jev/JEV-0.2.16-DEFAULTS.md).
+Harness 0.2.23 selects the following models when no model is configured.
+Explicit options, environment variables and matching saved pins keep precedence.
+To switch a pinned installation, update the applicable setting and restart its MCP process.
+
+| Provider | Setting | Default | Previous pin |
+| --- | --- | --- | --- |
+| [TypeSafe](https://docs.typesafe.ai/models) | `TYPESAFE_DEFAULT_MODEL` | `jev-1.16.0` | `jev-1.14.0` |
+| [OpenRouter](https://openrouter.ai/typesafe/jev-1.16) | `OPENROUTER_MODEL` | `typesafe/jev-1.16` | `typesafe/jev-1.14` |
+| [Vercel](https://vercel.com/changelog/typesafe-ais-jev-1-16-now-available-on-ai-gateway) | `VERCEL_MODEL` | `typesafe-ai/jev-1.16.0` | `typesafe-ai/jev-1.14.0` |
+
+[TypeSafe's changelog](https://docs.typesafe.ai/changelog) describes the 24-month
+support period and possible probability changes. Check tuned thresholds against
+your cases. Experimental image and long-context options remain off.
+
+In the [December 18 native evaluation](docs/jev/evaluation-jev-1.16-2026-12-18.json)
+both versions passed 14/14 synthetic English and Portuguese cases in one run
+with 6,182 input and 942 output tokens each. Neither returned charges. This
+small sample covers ranking, command and patch decisions. It cannot establish
+production accuracy or task savings. The [earlier evaluation](docs/jev/JEV-1.14-EVALUATION.md)
+documents the SDK 0.7 migration and the previous comparison.
 
 
 ### Explicit Dot / delegated-task review

@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { TelemetryCollector } from "./telemetry.js";
+import type { DecisionUsage } from "./typesafe-client.js";
 
-const context = new AsyncLocalStorage<string>();
+const context = new AsyncLocalStorage<{ runId?: string; collector?: TelemetryCollector }>();
 
 export function measurementPath(runId: string): string {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(runId)) throw new Error("Invalid measurement run ID");
@@ -40,19 +42,30 @@ export function finishMeasurement(runId: string): string {
   return measurementPath(runId);
 }
 
-export function withMeasurementRun<T>(runId: string | undefined, action: () => Promise<T>): Promise<T> {
+export function withMeasurementRun<T>(runId: string | undefined, action: () => Promise<T>, collector?: TelemetryCollector): Promise<T> {
   if (runId) measurementPath(runId);
-  return context.run(runId ?? "", action);
+  return context.run({ runId, collector }, action);
 }
 
-/** Opt-in collection. A start without an end exposes missing/failed usage. */
+/** MCP counters are request-local. Only explicitly enabled ledgers persist requests. */
 export function startUsageMeasurement(provider: string, model: string) {
-  const runId = context.getStore() || process.env.JEV_MEASUREMENT_RUN_ID;
-  if (!runId) return undefined;
-  const requestId = randomUUID();
-  append(runId, { kind: "request_started", requestId, provider, model });
-  return (usage: { inputTokens: number | null; outputTokens: number | null; costUsd?: number } | null) => {
-    append(runId, { kind: "request_completed", requestId, provider, model,
-      usage, coverage: "validated_response_only; unreported retries excluded" });
+  const scope = context.getStore();
+  const runId = scope?.runId || process.env.JEV_MEASUREMENT_RUN_ID;
+  const collector = scope?.collector;
+  if (!runId && !collector) return undefined;
+  const requestId = runId ? randomUUID() : undefined;
+  if (runId) append(runId, { kind: "request_started", requestId, provider, model });
+  if (collector) {
+    collector.newModelCalls++;
+    collector.setProvider(provider);
+  }
+  return (usage: DecisionUsage | null, resolvedModel = model) => {
+    if (collector && usage) {
+      collector.decisionModels.add(resolvedModel);
+      collector.recordResponse(usage);
+    }
+    if (runId) append(runId, { kind: "request_completed", requestId, provider, model,
+      usage: usage && { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd },
+      coverage: "validated_response_only; unreported retries excluded" });
   };
 }

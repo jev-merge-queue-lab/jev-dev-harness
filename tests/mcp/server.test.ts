@@ -111,6 +111,8 @@ describe("MCP Server", () => {
     const parsedSafe = JSON.parse(responseSafe.content[0].text);
     expect(parsedSafe.allowed).toBe(true);
     expect(parsedSafe.category).toBe("read-only");
+    expect(parsedSafe.efficiencyReport).toMatchObject({ newModelCalls: 0, validatedResponses: 0,
+      newTokens: { input: 0, output: 0 }, reportedCostUsd: null, priceEstimate: null });
 
     const responseDestructive = await handler({
       method: "tools/call",

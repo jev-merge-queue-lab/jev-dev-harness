@@ -64,6 +64,35 @@ describe("Provider usage normalization", () => {
   });
 });
 describe("Cross-harness import and comparison", () => {
+  it("preserves reported credits through export and compares only matching complete agent records", () => {
+    const { file } = pair("cursor");
+    const credited = (id: string, amount: number, unit = "plan-a", provider = "actual-provider") => {
+      const raw = run(id);
+      return { ...raw, events: [{ ...raw.events[0], provider, credits: { amount, unit, private: "PRIVATE" } }] };
+    };
+    const exported = path.join(dir, "exported.json");
+    exportAgentUsage(exported, credited("base", 0.3));
+    const base = importAgentUsage(exported);
+    expect(base.agentCredits).toEqual({ provider: "actual-provider", amount: 0.3, unit: "plan-a" });
+    expect(JSON.stringify(base)).not.toContain("PRIVATE");
+    write("base.json", base);
+    for (const raw of [run("jev"), credited("jev", 0.2, "plan-b"), credited("jev", 0.2, "plan-a", "other"),
+      { ...credited("jev", 0.2), coverage: "partial" }]) {
+      write("jev.json", raw);
+      expect(compareUsageRuns(file).agentCreditDelta).toBeNull();
+    }
+    for (const [amount, delta] of [[0, 0.3], [0.2, 0.1], [0.3, 0], [0.4, -0.1]] as const) {
+      write("jev.json", credited("jev", amount));
+      expect(compareUsageRuns(file)).toMatchObject({
+        agentCreditDelta: { unit: "plan-a", amount: delta }, moneyDeltaUsd: null,
+      });
+    }
+    const partial = credited("base", 1);
+    expect(parseAgentUsage({ ...partial, events: [...partial.events, ...run("other").events] }))
+      .toMatchObject({ agentCredits: null, creditCoverage: { creditedRequests: 1, requests: 2 } });
+    expect(() => parseAgentUsage(credited("base", -1))).toThrow("credits");
+    expect(() => parseAgentUsage(credited("base", 1, "<img>"))).toThrow("credits");
+  });
   it.each(["antigravity", "trae", "cursor", "vscode-extension", "custom-cli"])("compares %s reported exports without inference", harness => {
     const report = compareUsageRuns(pair(harness).file);
     expect(report.agentTokenDelta).toBe(40);

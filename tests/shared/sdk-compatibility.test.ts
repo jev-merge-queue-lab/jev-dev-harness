@@ -19,6 +19,26 @@ const body = (input: unknown, output: unknown, cost?: unknown) => ({ model: "jev
   answers: { relevant: { type: "noul", noul: 0.95 } }, usage: { input_tokens: input, output_tokens: output, cost } });
 
 describe("SDK 0.7 text decision compatibility", () => {
+  it("isolates concurrent MCP counters without a ledger and prices only the resolved native model", async () => {
+    const native = new SafeJevClient({ provider: "typesafe", apiKey: "test-key", baseURL: "https://api.typesafe.ai",
+      defaultModel: "jev-latest" });
+    const routed = new SafeJevClient({ provider: "openrouter", apiKey: "test-key" });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
+      String(url).includes("openrouter.ai") ? { ...body(40, 4, 0), model: "typesafe/jev-1.16" }
+        : { ...body(120, 12), model: "jev-1.16.0" }))));
+    const reports = await Promise.all([native, routed].map(async client => {
+      const collector = new TelemetryCollector();
+      await withMeasurementRun(undefined, () => client.systemOne({}, { relevant: noul("Relevant?") }), collector);
+      return buildContextEfficiencyReport(collector.getMetrics());
+    }));
+    expect(reports[0]).toMatchObject({ newModelCalls: 1, validatedResponses: 1,
+      decisionModels: ["jev-1.16.0"], newTokens: { input: 120, output: 12 },
+      priceEstimate: { requests: 1 }, reportedCostUsd: null });
+    expect(reports[1]).toMatchObject({ newModelCalls: 1, validatedResponses: 1,
+      decisionModels: ["typesafe/jev-1.16"], newTokens: { input: 40, output: 4 },
+      priceEstimate: null, reportedCostUsd: 0 });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
   it.each(["typesafe", "openrouter"] as const)("retains valid %s decisions with unknown tokens and records the unknown ledger", async provider => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(body(null, null)), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
@@ -59,16 +79,16 @@ describe("SDK 0.7 text decision compatibility", () => {
     vi.stubGlobal("fetch", fetch);
     await new SafeJevClient({ provider: "typesafe", apiKey: "test-key" }).systemOne({}, { relevant: noul("Relevant?") });
     const init = fetch.mock.calls[0]![1]!;
-    expect(JSON.parse(init.body as string).model).toBe("jev-1.14.0");
+    expect(JSON.parse(init.body as string).model).toBe("jev-1.16.0");
     const headers = new Headers(init.headers);
     expect([...headers.keys()].some(key => key.toLowerCase().includes("danger-zone"))).toBe(false);
     expect(headers.has("content-encoding")).toBe(false);
   });
   it("pins the native default while retaining explicit evaluation and provider configuration", () => {
-    expect(new SafeJevClient({ provider: "typesafe", apiKey: "test-key" }).modelName).toBe("jev-1.14.0");
+    expect(new SafeJevClient({ provider: "typesafe", apiKey: "test-key" }).modelName).toBe("jev-1.16.0");
     expect(new SafeJevClient({ provider: "typesafe", apiKey: "test-key", defaultModel: "jev-1.14.0" }).modelName).toBe("jev-1.14.0");
-    expect(new SafeJevClient({ provider: "openrouter", apiKey: "test-key" }).modelName).toBe("typesafe/jev-1.14");
-    expect(new SafeJevClient({ provider: "vercel", apiKey: "test-key" }).modelName).toBe("typesafe-ai/jev-1.14.0");
+    expect(new SafeJevClient({ provider: "openrouter", apiKey: "test-key" }).modelName).toBe("typesafe/jev-1.16");
+    expect(new SafeJevClient({ provider: "vercel", apiKey: "test-key" }).modelName).toBe("typesafe-ai/jev-1.16.0");
   });
   it("keeps mixed unknown totals unknown and reports per-direction coverage", () => {
     const collector = new TelemetryCollector();

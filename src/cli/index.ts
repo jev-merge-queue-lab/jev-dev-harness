@@ -588,13 +588,15 @@ export function createCli(): Command {
   program
     .command("setup")
     .alias("init")
-    .description("Interactive setup wizard to configure AI providers (TypeSafe/Vercel/OpenRouter) and agent integrations")
+    .description("Configure your global provider and agent integrations")
+    .option("--local", "Configure only this project's .env and agent rules", false)
     .option("--provider <provider>", "Preset provider (typesafe, vercel, openrouter, offline)")
     .option("--key <key>", "Preset API key")
     .option("--model <model>", "Preset model")
     .option("-y, --yes", "Run in non-interactive mode", false)
     .action(async (options) => {
       await runSetupWizard({
+        local: options.local,
         provider: options.provider,
         key: options.key,
         model: options.model,
@@ -834,6 +836,7 @@ export function createCli(): Command {
       actionCommand.name() !== "mcp" &&
       actionCommand.name() !== "capture" &&
       actionCommand.name() !== "update" &&
+      actionCommand.name() !== "setup" &&
       actionCommand.name() !== "version" &&
       !actionCommand.optsWithGlobals().json
     ) {

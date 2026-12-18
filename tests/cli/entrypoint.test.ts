@@ -34,6 +34,103 @@ describe("CLI entry points", () => {
 
   afterAll(() => { if (temp) fs.rmSync(temp, { recursive: true, force: true }); });
 
+  function setup(cwd: string, home: string, args: string[], protectedCwd = false) {
+    const permission = protectedCwd
+      ? ["--experimental-permission", "--allow-fs-read=*", "--allow-fs-write=" + home] : [];
+    const interactive = protectedCwd && !args.includes("--local");
+    const flags = interactive || args[0] === "provider" ? [] : ["-y"];
+    return spawnSync(process.execPath, [...permission, path.join(temp, "bin/jev-dev.js"), ...args, ...flags], {
+      cwd, encoding: "utf8", timeout: 15_000, input: interactive ? "\n" : "",
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
+        TMPDIR: temp, TEMP: temp, TMP: temp, APPDATA: path.join(home, "roaming"), CODEX_HOME: path.join(home, ".codex") },
+    });
+  }
+
+  it.runIf(process.platform === "win32")("runs global setup from real System32 and rejects --local before writing", () => {
+    const system = path.join(process.env.SystemRoot!, "System32");
+    const home = fs.mkdtempSync(path.join(temp, "system32-home-"));
+    fs.mkdirSync(path.join(home, ".codex"));
+    const global = setup(system, home, ["setup", "--provider", "typesafe"], true);
+    expect(global.status, global.stderr).toBe(0);
+    expect(global.stdout).toContain("Paste your TYPESAFE_API_KEY");
+    expect(global.stdout).toContain("Codex Stop hook registered");
+    const config = path.join(home, ".jev-dev/config.json");
+    const saved = fs.readFileSync(config, "utf8");
+    expect(JSON.parse(saved)).toMatchObject({ provider: "typesafe", model: "jev-1.16.0" });
+    const local = setup(system, home, ["setup", "--local", "--provider", "offline"], true);
+    expect(local.status).toBe(1);
+    expect(local.stderr).toContain("Choose a project directory");
+    expect(local.stderr).not.toMatch(/EPERM|ERR_ACCESS_DENIED|node:fs/);
+    expect(fs.readFileSync(config, "utf8")).toBe(saved);
+  }, 35000);
+
+  it("isolates global setup and provider switches from project files and dotenv overrides", () => {
+    const home = fs.mkdtempSync(path.join(temp, "global-home-"));
+    const project = fs.mkdtempSync(path.join(temp, "global-cwd-"));
+    fs.mkdirSync(path.join(home, ".jev-dev"));
+    const version = JSON.parse(fs.readFileSync(path.join(temp, "package.json"), "utf8")).version;
+    fs.writeFileSync(path.join(home, ".jev-dev/update-check.json"), JSON.stringify({ lastChecked: Date.now(), latestVersion: version }));
+    const env = "TYPESAFE_DEFAULT_MODEL=jev-1.14.0\nOPENROUTER_API_KEY=project-only\nCODEX_HOME=.\n";
+    fs.writeFileSync(path.join(project, ".env"), env);
+    for (const args of [["setup", "--provider", "typesafe"], ["init"], ["provider", "typesafe"]]) {
+      const result = setup(project, home, args);
+      expect(result.status, result.stderr).toBe(0);
+      const global = fs.readFileSync(path.join(home, ".jev-dev/config.json"), "utf8");
+      expect(JSON.parse(global)).toMatchObject({ provider: "typesafe", model: "jev-1.16.0" });
+      expect(global).not.toContain("project-only");
+      expect(fs.readdirSync(project)).toEqual([".env"]);
+      expect(fs.readFileSync(path.join(project, ".env"), "utf8")).toBe(env);
+    }
+  }, 35000);
+
+  it("limits --local to the project, preserving unrelated settings, comments and rules", () => {
+    const home = fs.mkdtempSync(path.join(temp, "local-home-"));
+    const project = fs.mkdtempSync(path.join(temp, "project-"));
+    const config = path.join(home, ".jev-dev/config.json");
+    fs.mkdirSync(path.dirname(config));
+    fs.mkdirSync(path.join(home, ".codex"));
+    const global = JSON.stringify({ provider: "typesafe", apiKey: "global-only" });
+    fs.writeFileSync(config, global);
+    const prefix = "# project\r\nexport Other_2=\"a=b\"\r\n";
+    fs.writeFileSync(path.join(project, ".env"), prefix + "JEV_PROVIDER=offline\r\n");
+    fs.writeFileSync(path.join(project, "CODEX.md"), "keep");
+    for (const alias of ["setup", "init"]) {
+      const result = setup(project, home, [alias, "--local", "--provider", "typesafe", "--model", "jev-1.14.0"]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(path.join(project, ".env"), "utf8")).toBe(
+        prefix + "JEV_PROVIDER=typesafe\r\nTYPESAFE_DEFAULT_MODEL=jev-1.14.0\r\n");
+      expect(fs.readFileSync(config, "utf8")).toBe(global);
+      expect(fs.readdirSync(path.join(home, ".codex"))).toEqual([]);
+      expect(fs.readFileSync(path.join(project, "CODEX.md"), "utf8")).toBe("keep");
+      expect(fs.existsSync(path.join(project, ".github/copilot-instructions.md"))).toBe(true);
+      expect(fs.readFileSync(path.join(project, ".gitignore"), "utf8")).toContain("/.env");
+    }
+  }, 35000);
+
+  it("rejects a linked or Git-tracked .env without modifying the project", () => {
+    const home = fs.mkdtempSync(path.join(temp, "protected-home-"));
+    const project = fs.mkdtempSync(path.join(temp, "protected-cwd-"));
+    const file = path.join(project, ".env");
+    const original = path.join(home, "other");
+    fs.writeFileSync(original, "keep=1\n");
+    fs.linkSync(original, file);
+    const args = ["setup", "--local", "--provider", "offline"];
+    const linked = setup(project, home, args);
+    expect(linked.status).toBe(1);
+    expect(fs.readFileSync(original, "utf8")).toBe("keep=1\n");
+    expect(fs.readdirSync(project)).toEqual([".env"]);
+    fs.unlinkSync(file);
+    fs.writeFileSync(file, "keep=1\n");
+    for (const git of [["init", "-q"], ["add", "-f", ".env"]]) {
+      expect(spawnSync("git", git, { cwd: project }).status).toBe(0);
+    }
+    const tracked = setup(project, home, args);
+    expect(tracked.status).toBe(1);
+    expect(tracked.stderr).toContain("tracked by Git");
+    expect(fs.readFileSync(file, "utf8")).toBe("keep=1\n");
+    expect(fs.existsSync(path.join(project, ".gitignore"))).toBe(false);
+  }, 35000);
+
   function expectHelp(args: string[]) {
     const result = run([...args, "--help"]);
     expect(result.error).toBeUndefined();

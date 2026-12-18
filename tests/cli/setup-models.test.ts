@@ -47,7 +47,7 @@ describe("setup model persistence without real filesystem or network", () => {
     state.files.set(globalFile, JSON.stringify({ provider: "unrelated", model: "foreign-provider-model" }));
     await runSetupWizard({ provider, model, key: "synthetic-test-key", nonInteractive: true });
     expect(JSON.parse(state.files.get(globalFile)!)).toMatchObject({ provider, model });
-    expect(state.files.get(path.resolve(".env"))).toContain(`${variable}=${model}`);
+    expect(state.files.has(path.resolve(".env"))).toBe(false);
     expect(state.files.get(codexFile)).toContain(`${variable} = "${model}"`);
     expect(state.files.get(codexFile)).toContain("# existing unrelated config");
     expect(state.constructors).toHaveBeenCalledWith(expect.objectContaining({ provider, defaultModel: model, apiKey: "synthetic-test-key" }));

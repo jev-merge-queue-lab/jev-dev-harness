@@ -101,7 +101,8 @@ release does not by itself publish a package to npm.
 | `jev-dev compare` | Hypothetical simulation (not measured telemetry) of token and cost assumptions with vs. without Jev. |
 | `jev-dev dashboard` | Real-time web dashboard with SSE streaming, platform origin detection, and interactive ROI simulator. |
 | `jev-dev doctor` | System health check: AI connectivity ping, MCP integrations, telemetry status, and auto-generates 7 agent rule files (`--init-rules`). |
-| `jev-dev setup` | 1-minute interactive CLI wizard to configure providers and auto-register agents. Supports `-y` for non-interactive execution. |
+| `jev-dev setup` | Configure the global provider and register detected agents. Supports `-y` for non-interactive execution. |
+| `jev-dev setup --local` | Configure the current project's `.env`, ignore entries and missing agent rules. |
 | `jev-dev provider` | Inspects or switches the active AI provider (`typesafe`, `vercel`, `openrouter`, `offline`) on the fly. |
 | `jev-dev update` | 1-click upgrade to the latest npm release, with smart cache eviction and non-blocking notifications. |
 | `jev-dev uninstall` | 1-click clean uninstaller. Removes all MCP entries across IDEs, git hooks, rule files, and `~/.jev-dev` data. |
@@ -151,7 +152,7 @@ jev-dev setup
 The wizard guides you through:
 1. **Provider Selection:** Native TypeSafe AI (Recommended), Vercel AI Gateway (Free Tier), OpenRouter (native Jev, or an explicitly selected chat model), or Offline mode.
 2. **API Key Input:** Securely paste your key (automatically validated with a live connection ping).
-3. **Global CLI Availability:** Automatically saves to `.env` and `~/.jev-dev/config.json`, making `jev-dev` commands available in **any directory on your system**.
+3. **Global settings** are saved in `~/.jev-dev/config.json`. You can run setup even from Windows System32 without creating files there. The wizard ignores the current directory's `.env`. Explicit shell variables still apply.
 4. **Multi-Agent Auto-Configuration:** Automatically detects and registers the Jev MCP server across all installed coding agents on your machine:
    * **Codex Desktop** (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`)
    * **Claude Desktop** (`claude_desktop_config.json`)
@@ -159,7 +160,13 @@ The wizard guides you through:
    * **Cursor** (`~/.cursor/mcp.json`)
    * **Windsurf** (`~/.codeium/windsurf/mcp_config.json`)
    * **Trae** (`~/.trae/mcp.json`)
-5. **Usage collection** runs during setup. Global npm installation and `jev-dev update` also synchronize existing Jev registrations. Restart clients, then review the Codex Stop hook under `/hooks`. Check `jev-dev doctor --json` for each client's collection mode. [See supported sources and opt-out](docs/jev/MULTI-HARNESS-USAGE.md#automatic-collection).
+5. **Usage collection** runs during global setup. Global npm installation and `jev-dev update` also synchronize existing Jev registrations. Restart clients, then review the Codex Stop hook under `/hooks`. An unused legacy Antigravity profile needs no action if the current profile is configured. [See supported sources and opt-out](docs/jev/MULTI-HARNESS-USAGE.md#automatic-collection).
+
+#### Project setup
+
+From the intended project directory, run `jev-dev setup --local` (or `jev-dev init --local`) to update the project's `.env`, ignore `.env` and `.jev-cache.json`, and create missing agent rules. This leaves global settings and client registrations alone. To configure both scopes, run global setup first and then local setup. Provider switches with `jev-dev provider <name>` are global.
+
+Local setup uses project values and your explicit input. It never copies a stored global key into the project. Leave the key blank to avoid storing a new secret there. Keep `.env` out of version control. Run local setup in a writable project directory outside system folders, filesystem roots and the home directory. The wizard refuses linked or Git-tracked `.env` files.
 
 ---
 
@@ -712,7 +719,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 ### Jev 1.16 defaults
 
-Harness 0.2.23 selects the following models when no model is configured.
+Harness 0.2.24 selects the following models when no model is configured.
 Explicit options, environment variables and matching saved pins keep precedence.
 To switch a pinned installation, update the applicable setting and restart its MCP process.
 

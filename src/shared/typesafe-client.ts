@@ -21,11 +21,15 @@ import { requestOpenRouter } from "./openrouter-transport.js";
 import { startUsageMeasurement } from "./measurement-ledger.js";
 import { estimateJevPrice } from "./efficiency.js";
 
-// Automatically load .env if present in current working directory
-try {
-  process.loadEnvFile?.();
-} catch {
-  // Ignore if .env is missing or invalid
+// Loading a project file before dispatching setup could import its keys,
+// endpoint or CODEX_HOME into a global configuration.
+const command = process.argv[2];
+if (command !== "setup" && command !== "init" && !(command === "provider" && process.argv[3])) {
+  try {
+    process.loadEnvFile?.();
+  } catch {
+    // Ignore if .env is missing or invalid
+  }
 }
 
 interface GlobalJevConfig {

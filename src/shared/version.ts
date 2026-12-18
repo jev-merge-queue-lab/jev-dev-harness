@@ -44,7 +44,7 @@ export function getHarnessPackageInfo(): HarnessPackageInfo {
   }
 
   return {
-    version: cachedVersion || "0.2.23",
+    version: cachedVersion || "0.2.24",
     location: cachedLocation || process.cwd(),
   };
 }

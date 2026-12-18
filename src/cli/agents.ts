@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { randomUUID } from "node:crypto";
+import { readSettings as read, saveSettings as save } from "./settings-file.js";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
@@ -43,28 +43,6 @@ function targets(): Target[] {
     }
   }
   return list;
-}
-
-function read(file: string): string | undefined {
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat) return undefined;
-  if (!stat.isFile() || stat.nlink !== 1) throw new Error("Expected a regular settings file");
-  return fs.readFileSync(file, "utf8");
-}
-
-// Avoid partial settings files and preserve restrictive permissions on replacement.
-function save(file: string, before: string | undefined, content: string) {
-  if (before === content) return;
-  const temp = file + "." + randomUUID() + ".tmp";
-  const body = before?.startsWith("\uFEFF") ? "\uFEFF" + content : content;
-  fs.writeFileSync(temp, body, { flag: "wx", mode: 0o600 });
-  try {
-    if (read(file) !== before) throw new Error("Settings changed while configuring");
-    if (before !== undefined) fs.chmodSync(temp, fs.statSync(file).mode & 0o777);
-    fs.renameSync(temp, file);
-  } finally {
-    if (fs.existsSync(temp)) fs.unlinkSync(temp);
-  }
 }
 
 function json(before: string | undefined) {
@@ -282,14 +260,18 @@ export function configureAgents(mode: Mode, env: Record<string, string> = {}): A
 
 export function syncAgentUsage(env?: Record<string, string>) {
   if (!env && process.env.JEV_AUTO_CONFIGURE_USAGE === "0") return;
-  for (const agent of configureAgents(env ? "setup" : "sync", env)) {
+  const agents = configureAgents(env ? "setup" : "sync", env);
+  const currentActive = agents.some(agent => agent.name === "Antigravity" && agent.configured);
+  for (const agent of agents) {
     if (!agent.detected) continue;
     const message = {
       "codex-stop": "Jev + Codex Stop hook registered. Review trust in /hooks after restarting Codex.",
       "antigravity-stop": "Jev + Antigravity Stop hook registered. Only available transcript counters are recorded.",
       "jev-only": "Jev usage only. Host tokens and debits require a supported usage source.",
       disabled: "Disabled settings preserved.",
-      "not-configured": "No Jev MCP registration. Run jev-dev setup to register detected agents.",
+      "not-configured": agent.name === "Antigravity (legacy)" && currentActive
+        ? "Optional legacy profile. The current Antigravity profile already has Jev."
+        : "No Jev MCP registration. Run jev-dev setup to register detected agents.",
       "needs-review": "Check existing settings, file permissions or hook conflicts.",
     }[agent.collection];
     console.log("  " + agent.name + " — " + message);

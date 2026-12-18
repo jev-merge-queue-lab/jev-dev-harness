@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { SafeJevClient, noul, DEFAULT_JEV_MODELS, normalizeTypeSafeModel } from "../shared/typesafe-client.js";
-import { getAgentRuleContent } from "./doctor.js";
+import { LocalSetupError, readProjectSettings, saveProjectSettings } from "./setup-local.js";
 import { syncAgentUsage } from "./agents.js";
-import { ensureGitignoreJevCache } from "../shared/ignore.js";
+import { readSettings, saveSettings } from "./settings-file.js";
 
 function ask(rl: readline.Interface, query: string): Promise<string> {
   return new Promise((resolve) => rl.question(query, resolve));
@@ -16,6 +16,24 @@ export interface SetupOptions {
   key?: string;
   model?: string;
   nonInteractive?: boolean;
+  local?: boolean;
+}
+
+interface GlobalSettings {
+  provider?: SetupOptions["provider"];
+  model?: string;
+  apiKey?: string;
+  keys?: Record<string, string>;
+}
+
+function parseGlobalSettings(before?: string): GlobalSettings {
+  if (before === undefined) return {};
+  const parsed = JSON.parse(before.replace(/^\uFEFF/, ""));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+      (parsed.keys !== undefined && (!parsed.keys || typeof parsed.keys !== "object" || Array.isArray(parsed.keys)))) {
+    throw new Error("Invalid global configuration");
+  }
+  return parsed;
 }
 
 export async function runSetupWizard(options: SetupOptions = {}): Promise<void> {
@@ -29,6 +47,12 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
   });
 
   try {
+    const project = options.local ? readProjectSettings() : undefined;
+    const globalConfigFile = path.join(os.homedir(), ".jev-dev", "config.json");
+    const before = project ? undefined : readSettings(globalConfigFile);
+    const existingGlobal = parseGlobalSettings(before);
+    const env = project?.values ?? process.env;
+    console.log(project ? "Project setup in " + project.dir : "Global setup for this user. Use --local for project files.");
     let provider = options.provider;
 
     if (!provider && !options.nonInteractive) {
@@ -55,50 +79,21 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
       provider = "typesafe";
     }
 
-    // Detect existing keys across global config, current .env, and process.env
-    const globalConfigFile = path.join(os.homedir(), ".jev-dev", "config.json");
-    let existingGlobal: any = {};
-    if (fs.existsSync(globalConfigFile)) {
-      try {
-        existingGlobal = JSON.parse(fs.readFileSync(globalConfigFile, "utf8")) || {};
-      } catch {}
+    if (!["typesafe", "openrouter", "vercel", "offline"].includes(provider)) {
+      console.error("Unknown provider. Choose typesafe, openrouter, vercel or offline.");
+      process.exitCode = 1;
+      return;
     }
 
-    const envPath = path.resolve(".env");
-    const existingEnvVars: Record<string, string> = {};
-    if (fs.existsSync(envPath)) {
-      try {
-        const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
-        for (const line of lines) {
-          const match = line.match(/^([A-Z_]+)=(.*)$/);
-          if (match && match[1] && match[2] !== undefined) {
-            existingEnvVars[match[1]] = match[2].trim();
-          }
-        }
-      } catch {}
-    }
-
-    const existingTypeSafeKey =
-      existingGlobal.keys?.typesafe ||
+    const existingTypeSafeKey = existingGlobal.keys?.typesafe ||
       (existingGlobal.provider === "typesafe" ? existingGlobal.apiKey : undefined) ||
-      existingEnvVars["TYPESAFE_API_KEY"] ||
-      existingEnvVars["JEV_API_KEY"] ||
-      process.env.TYPESAFE_API_KEY ||
-      process.env.JEV_API_KEY;
-
-    const existingVercelKey =
-      existingGlobal.keys?.vercel ||
+      env.TYPESAFE_API_KEY || env.JEV_API_KEY;
+    const existingVercelKey = existingGlobal.keys?.vercel ||
       (existingGlobal.provider === "vercel" ? existingGlobal.apiKey : undefined) ||
-      existingEnvVars["AI_GATEWAY_API_KEY"] ||
-      existingEnvVars["VERCEL_AI_GATEWAY_KEY"] ||
-      process.env.AI_GATEWAY_API_KEY ||
-      process.env.VERCEL_AI_GATEWAY_KEY;
-
-    const existingOpenRouterKey =
-      existingGlobal.keys?.openrouter ||
+      env.AI_GATEWAY_API_KEY || env.VERCEL_AI_GATEWAY_KEY;
+    const existingOpenRouterKey = existingGlobal.keys?.openrouter ||
       (existingGlobal.provider === "openrouter" ? existingGlobal.apiKey : undefined) ||
-      existingEnvVars["OPENROUTER_API_KEY"] ||
-      process.env.OPENROUTER_API_KEY;
+      env.OPENROUTER_API_KEY;
 
     let apiKey = options.key;
     let model = options.model;
@@ -155,8 +150,8 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
         apiKey = existingOpenRouterKey;
       }
 
-      const defaultModel = process.env.OPENROUTER_MODEL || existingEnvVars["OPENROUTER_MODEL"]
-        || process.env.TYPESAFE_DEFAULT_MODEL || existingEnvVars["TYPESAFE_DEFAULT_MODEL"]
+      const defaultModel = env.OPENROUTER_MODEL
+        || env.TYPESAFE_DEFAULT_MODEL
         || (existingGlobal.provider === "openrouter" ? existingGlobal.model : undefined) || DEFAULT_JEV_MODELS.openrouter;
       if (!model && !options.nonInteractive) {
         console.log(`\n🤖 Target Model for System One judgments (default: ${defaultModel})`);
@@ -172,122 +167,53 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
 
     // Preserve explicit model options/environment and only reuse matching-provider pins.
     if (provider === "typesafe") {
-      model = normalizeTypeSafeModel(model || process.env.TYPESAFE_DEFAULT_MODEL || existingEnvVars["TYPESAFE_DEFAULT_MODEL"] || (existingGlobal.provider === provider ? existingGlobal.model : undefined) || DEFAULT_JEV_MODELS.typesafe);
+      model = normalizeTypeSafeModel(model || env.TYPESAFE_DEFAULT_MODEL || (existingGlobal.provider === provider ? existingGlobal.model : undefined) || DEFAULT_JEV_MODELS.typesafe);
     } else if (provider === "vercel") {
-      model = model || process.env.VERCEL_MODEL || existingEnvVars["VERCEL_MODEL"] || process.env.TYPESAFE_DEFAULT_MODEL || existingEnvVars["TYPESAFE_DEFAULT_MODEL"] || (existingGlobal.provider === provider ? existingGlobal.model : undefined) || DEFAULT_JEV_MODELS.vercel;
+      model = model || env.VERCEL_MODEL || env.TYPESAFE_DEFAULT_MODEL || (existingGlobal.provider === provider ? existingGlobal.model : undefined) || DEFAULT_JEV_MODELS.vercel;
     }
 
     // Save configurations
     console.log("\n💾 Saving Configurations...");
 
-    // 1. Save to local .env in current directory (preserving existing keys of other providers)
-    existingEnvVars["JEV_PROVIDER"] = provider;
-    if (provider === "vercel" && apiKey) {
-      existingEnvVars["AI_GATEWAY_API_KEY"] = apiKey;
-    } else if (provider === "typesafe" && apiKey) {
-      existingEnvVars["TYPESAFE_API_KEY"] = apiKey;
-    } else if (provider === "openrouter" && apiKey) {
-      existingEnvVars["OPENROUTER_API_KEY"] = apiKey;
-      if (model) existingEnvVars["OPENROUTER_MODEL"] = model;
+    const settings: Record<string, string> = { JEV_PROVIDER: provider };
+    if (provider === "typesafe") {
+      if (apiKey) settings.TYPESAFE_API_KEY = apiKey;
+      if (model) settings.TYPESAFE_DEFAULT_MODEL = model;
+    } else if (provider === "vercel") {
+      if (apiKey) settings.AI_GATEWAY_API_KEY = apiKey;
+      if (model) settings.VERCEL_MODEL = model;
+    } else if (provider === "openrouter") {
+      if (apiKey) settings.OPENROUTER_API_KEY = apiKey;
+      if (model) settings.OPENROUTER_MODEL = model;
     }
 
-    if (provider === "typesafe" && model) existingEnvVars["TYPESAFE_DEFAULT_MODEL"] = model;
-    if (provider === "vercel" && model) existingEnvVars["VERCEL_MODEL"] = model;
+    if (project) {
+      saveProjectSettings(project, settings);
+    } else {
+      const keys = { ...existingGlobal.keys };
+      if (existingTypeSafeKey) keys.typesafe = existingTypeSafeKey;
+      if (existingVercelKey) keys.vercel = existingVercelKey;
+      if (existingOpenRouterKey) keys.openrouter = existingOpenRouterKey;
+      if (apiKey && provider !== "offline") keys[provider] = apiKey;
 
-    const envLines: string[] = [];
-    for (const [k, v] of Object.entries(existingEnvVars)) {
-      envLines.push(`${k}=${v}`);
-    }
-    fs.writeFileSync(envPath, envLines.join("\n") + "\n", "utf8");
-    console.log(`  ✓ Updated local .env at ${envPath} (JEV_PROVIDER=${provider})`);
-
-    // 2. Save to global config directory (~/.jev-dev/config.json)
-    const globalConfigDir = path.join(os.homedir(), ".jev-dev");
-    if (!fs.existsSync(globalConfigDir)) {
-      fs.mkdirSync(globalConfigDir, { recursive: true });
-    }
-    const keysMap = existingGlobal.keys || {};
-    if (existingTypeSafeKey) keysMap.typesafe = existingTypeSafeKey;
-    if (existingVercelKey) keysMap.vercel = existingVercelKey;
-    if (existingOpenRouterKey) keysMap.openrouter = existingOpenRouterKey;
-    if (apiKey) keysMap[provider] = apiKey;
-
-    const globalData = {
-      provider,
-      apiKey: apiKey || keysMap[provider] || undefined,
-      model: model || (existingGlobal.provider === provider ? existingGlobal.model : undefined),
-      keys: keysMap,
-      updatedAt: new Date().toISOString(),
-    };
-    fs.writeFileSync(globalConfigFile, JSON.stringify(globalData, null, 2), "utf8");
-    console.log(`  ✓ Saved global config at ${globalConfigFile}`);
-
-    // 3. Detect and automatically configure Coding Agents (Codex, Claude, Antigravity, Cursor, Windsurf, Trae)
-    console.log("\n🤖 Detecting and Configuring AI Coding Agents...");
-
-    const mcpEnv: Record<string, string> = {
-      JEV_PROVIDER: provider,
-    };
-    if (provider === "vercel" && apiKey) {
-      mcpEnv["AI_GATEWAY_API_KEY"] = apiKey;
-    } else if (provider === "openrouter" && apiKey) {
-      mcpEnv["OPENROUTER_API_KEY"] = apiKey;
-      if (model) mcpEnv["OPENROUTER_MODEL"] = model;
-    } else if (apiKey) {
-      mcpEnv["TYPESAFE_API_KEY"] = apiKey;
+      const globalData = {
+        ...existingGlobal, provider, keys,
+        apiKey: provider === "offline" ? undefined : apiKey || keys[provider],
+        model: model || (existingGlobal.provider === provider ? existingGlobal.model : undefined),
+        updatedAt: new Date().toISOString(),
+      };
+      fs.mkdirSync(path.dirname(globalConfigFile), { recursive: true, mode: 0o700 });
+      saveSettings(globalConfigFile, before, JSON.stringify(globalData, null, 2));
+      console.log("  ✓ Saved global config at " + globalConfigFile);
+      console.log("\n🤖 Detecting and Configuring AI Coding Agents...");
+      syncAgentUsage(settings);
     }
 
-    if (provider === "typesafe" && model) mcpEnv["TYPESAFE_DEFAULT_MODEL"] = model;
-    if (provider === "vercel" && model) mcpEnv["VERCEL_MODEL"] = model;
-
-    syncAgentUsage(mcpEnv);
-
-    // 4. Initialize agent instruction rules in current workspace
-    console.log("\n📝 Ensuring AI agent rule files in current workspace...");
-    const ruleContent = getAgentRuleContent();
-    const githubDir = path.join(process.cwd(), ".github");
-    if (!fs.existsSync(githubDir)) {
-      try { fs.mkdirSync(githubDir, { recursive: true }); } catch {}
-    }
-    const ruleTargets = [
-      { name: "CODEX.md (Codex / VS Code)", file: path.join(process.cwd(), "CODEX.md") },
-      { name: "CLAUDE.md (Claude Code)", file: path.join(process.cwd(), "CLAUDE.md") },
-      { name: "GEMINI.md (Antigravity)", file: path.join(process.cwd(), "GEMINI.md") },
-      { name: ".clinerules (VS Code Cline & Roo Code)", file: path.join(process.cwd(), ".clinerules") },
-      { name: ".cursorrules (Cursor)", file: path.join(process.cwd(), ".cursorrules") },
-      { name: ".windsurfrules (Windsurf)", file: path.join(process.cwd(), ".windsurfrules") },
-      { name: "copilot-instructions.md (GitHub Copilot / VS Code)", file: path.join(githubDir, "copilot-instructions.md") },
-    ];
-    for (const t of ruleTargets) {
-      if (!fs.existsSync(t.file)) {
-        try {
-          fs.writeFileSync(t.file, ruleContent, "utf8");
-          console.log(`  ✓ Created ${t.name}`);
-        } catch {}
-      } else {
-        console.log(`  ✓ Found ${t.name}`);
-      }
-    }
-
-    // Ensure .jev-cache.json is ignored in workspace .gitignore and untracked from git index
-    const gitignoreRes = ensureGitignoreJevCache(process.cwd());
-    if (gitignoreRes.created) {
-      console.log("  ✓ Created .gitignore (ignoring .jev-cache.json)");
-    } else if (gitignoreRes.modified) {
-      console.log("  ✓ Added .jev-cache.json to .gitignore");
-    } else if (gitignoreRes.ignored) {
-      console.log("  ✓ .gitignore already ignores .jev-cache.json");
-    }
-    if (gitignoreRes.untracked) {
-      console.log("  ✓ Untracked .jev-cache.json from git index (kept local file intact)");
-    }
-
-    // 5. Test connection live if key provided
     if (apiKey && provider !== "offline") {
       console.log("\n🧪 Testing Live API Connection...");
       try {
         const testClient = new SafeJevClient({
-          provider: provider as any,
+          provider,
           apiKey,
           defaultModel: model,
           timeoutMs: 5000,
@@ -313,7 +239,7 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
       console.log("  • TypeSafe AI:       👉 https://typesafe.ai (Dashboard: https://typesafe.ai/dashboard)");
       console.log("  • Vercel AI Gateway: 👉 https://vercel.com/d/ai-gateway (Free Tier credits)");
       console.log("  • OpenRouter:        👉 https://openrouter.ai/keys (Website: https://openrouter.ai)");
-      console.log("  Then simply re-run: 'npx jev-dev setup' or edit ~/.jev-dev/config.json");
+      console.log(project ? "  Run jev-dev setup --local again in this project." : "  Run jev-dev setup again.");
     }
 
     console.log("\n" + "=".repeat(78));
@@ -323,6 +249,12 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<void> 
     console.log("  • Check command safety:          npx -y jev-dev guard check --command \"git status\"");
     console.log("  • Start stdio MCP server:        npx -y jev-dev-harness");
     console.log("=".repeat(78) + "\n");
+  } catch (error) {
+    const message = error instanceof LocalSetupError ? error.message : options.local
+      ? "Check project permissions, Git status and regular .env and .gitignore files."
+      : "Check permissions and the contents of ~/.jev-dev/config.json.";
+    console.error("Setup failed. " + message);
+    process.exitCode = 1;
   } finally {
     rl.close();
   }

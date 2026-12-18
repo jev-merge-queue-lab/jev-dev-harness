@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.24 - 2026-12-18
+
+- Run `jev-dev setup`, `init` and provider switches globally without importing the working directory's `.env` or creating workspace files. This also works from Windows System32.
+- Use `jev-dev setup --local` for project settings, missing agent rules and ignore entries. Keep user credentials and MCP registrations separate. Refuse system directories, unsafe links and Git-tracked `.env` files.
+- Identify an unused legacy Antigravity profile as optional when the current profile has Jev.
+
 ## 0.2.23 - 2026-12-18
 
 - Use Jev 1.16 for unpinned TypeSafe, OpenRouter and Vercel decisions. Keep explicit model choices and existing cache isolation.

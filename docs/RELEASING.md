@@ -1,8 +1,10 @@
 # Publishing a stable release
 
-## Release target 0.2.23
+## Release target 0.2.24
 
-Harness 0.2.23 requires Node.js 22+ and retains TypeSafe SDK 0.7.0.
+Harness 0.2.24 requires Node.js 22+ and retains TypeSafe SDK 0.7.0.
+Global setup no longer initializes workspace files. Use `jev-dev setup --local` in the project for those files.
+The Windows portability job exercises both modes from System32 with an isolated user profile.
 MCP SDK is on the patched 1.32.2 line; development uses Vitest 4.1.12
 and Vite 6.4.6 to retain the Node 22 baseline. Use supported Node 22 LTS or Node 24+
 for development; the test toolchain excludes the end-of-life Node 23 release. New unpinned
@@ -28,7 +30,7 @@ Codex-only comparisons retain schemaVersion 1. See
 ## Version and publication
 
 The harness version is independent of the Jev model version. This release is
-`jev-dev-harness@0.2.20`, with Git tag `v0.2.20` and npm dist-tag `latest`.
+`jev-dev-harness@0.2.24`, with Git tag `v0.2.24` and npm dist-tag `latest`.
 `latest` is an npm distribution pointer, not a Git tag.
 
 ## Prepare and validate
@@ -47,10 +49,10 @@ The publish dry run executes version checks, type checking, build and tests via
 list and ensure it contains the compiled entry points, binaries and no secrets.
 The dry run does not upload a package or move the npm `latest` pointer.
 
-## Publish 0.2.20
+## Publish 0.2.24
 
 Use your npm maintainer account; complete login/2FA locally. Do not commit tokens.
-Check that 0.2.20 has not already been published before uploading:
+Check that 0.2.24 has not already been published before uploading:
 
 ```sh
 npm whoami
@@ -59,19 +61,19 @@ git checkout main
 git pull --ff-only origin main
 git describe --exact-match --tags HEAD
 npm run release:publish
-npm view jev-dev-harness@0.2.20 version
+npm view jev-dev-harness@0.2.24 version
 npm dist-tag ls jev-dev-harness
 ```
 
 Run these commands separately and stop on any error. Publish only the clean,
 validated commit tagged above. `release:publish` runs `npm publish --tag latest`;
 `publishConfig` also pins the public npm registry and `latest` for plain
-`npm publish`. A successful publication should show `latest: 0.2.20`.
-Before publishing, confirm that HEAD is the clean validated `v0.2.20` commit.
+`npm publish`. A successful publication should show `latest: 0.2.24`.
+Before publishing, confirm that HEAD is the clean validated `v0.2.24` commit.
 If publication fails, resolve the authentication or registry error and retry
 the same artifact. Do not move an existing tag or reuse a published version.
 
-After review and authorization, commit the validated state on `main`, create `v0.2.20`,
+After review and authorization, commit the validated state on `main`, create `v0.2.24`,
 and create the GitHub release from that exact reviewed commit before manual npm
 publication. Push only the explicitly approved branch/tag/release. Do not recreate
 existing tags. If npm authentication fails, stop and report npm publication as pending;

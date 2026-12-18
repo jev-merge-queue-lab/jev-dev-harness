@@ -1,18 +1,18 @@
 {
   "name": "jev-dev-harness",
-  "version": "0.2.23",
+  "version": "0.2.24",
   "engines": {
     "node": ">=22"
   },
   "jevUpdate": {
     "schemaVersion": 1,
     "reasons": [
-      "Default unpinned TypeSafe, OpenRouter and Vercel decisions to Jev 1.16",
-      "Show MCP usage, native price estimates, cache reuse and comparable agent credits separately",
-      "Configure local usage collection for detected Jev clients during setup and global upgrades"
+      "Run global setup from any directory without creating project files",
+      "Use setup --local for project settings, with checks for protected paths and tracked credentials",
+      "Clarify when an unused legacy Antigravity profile needs no action"
     ],
     "requirements": [
-      "Restart MCP and dashboard processes. Existing model pins remain in effect. Check tuned thresholds before migrating",
+      "Restart MCP and dashboard processes. Use setup --local explicitly to initialize project files",
       "Safety Pro Engine RC3 accepts harness 0.2.14 and 0.2.15 only; keep its trusted runtime separate"
     ]
   },

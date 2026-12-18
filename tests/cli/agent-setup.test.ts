@@ -77,8 +77,8 @@ describe("Automatic agent registration", () => {
     write(toml, before);
     write(trae, { mcpServers: { "jev-dev": registration }, keep: 1 });
     write(".cursor/mcp.json", {});
-    vi.spyOn(updates, "checkForUpdates").mockResolvedValue({ ...updates.unavailableUpdate("0.2.23"),
-      status: "up_to_date", latestVersion: "0.2.23", updateAvailable: false });
+    vi.spyOn(updates, "checkForUpdates").mockResolvedValue({ ...updates.unavailableUpdate("0.2.24"),
+      status: "up_to_date", latestVersion: "0.2.24", updateAvailable: false });
     await createCli().parseAsync(["node", "jev-dev", "update"]);
     expect(read(toml)).toContain('JEV_CODEX_USAGE = "1"');
     expect(read(toml)).toContain('PIN = "test-only" # keep me');
@@ -88,6 +88,21 @@ describe("Automatic agent registration", () => {
     } } });
     expect(json(".cursor/mcp.json")).toEqual({});
     expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain("test-only");
+  });
+
+  it("does not suggest setup for a spare legacy profile when current Antigravity is configured", () => {
+    const legacy = ".gemini/antigravity-ide/mcp_config.json";
+    write(ag, { mcpServers: { "jev-dev": registration } });
+    write(legacy, {});
+    syncAgentUsage();
+    const output = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(output).toContain("Optional legacy profile");
+    expect(output).not.toContain("Run jev-dev setup");
+    expect(json(legacy)).toEqual({});
+    vi.mocked(console.log).mockClear();
+    write(ag, {});
+    syncAgentUsage();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("Run jev-dev setup");
   });
 
   it("patches an existing inline environment without touching other tables or commands", () => {

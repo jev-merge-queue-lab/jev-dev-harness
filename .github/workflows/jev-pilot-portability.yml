@@ -4,6 +4,9 @@ on:
     paths:
       - 'bin/jev-codex-pilot.mjs'
       - 'tests/cli/codex-pilot.test.ts'
+      - 'tests/cli/entrypoint.test.ts'
+      - 'src/cli/setup*.ts'
+      - 'src/cli/settings-file.ts'
       - 'package-lock.json'
       - '.github/workflows/jev-pilot-portability.yml'
 permissions:
@@ -24,3 +27,6 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test -- tests/cli/codex-pilot.test.ts
+      - name: Check setup from Windows System32
+        if: runner.os == 'Windows'
+        run: npm test -- tests/cli/entrypoint.test.ts -t System32

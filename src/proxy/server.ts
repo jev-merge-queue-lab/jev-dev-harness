@@ -99,6 +99,15 @@ export async function startProxyServer(options: ProxyOptions = {}): Promise<Prox
         let modifiedBody = rawBody;
 
         if (isJson && parsedBody) {
+          if (options.includeUsage && req.method === "POST" && parsedBody.stream === true &&
+              /\/chat\/completions\/?$/.test(reqUrl.split("?")[0]!) && Array.isArray(parsedBody.messages)) {
+            const stream = parsedBody.stream_options;
+            if (stream === undefined || (stream && typeof stream === "object" && !Array.isArray(stream)
+                && !Object.hasOwn(stream, "include_usage"))) {
+              parsedBody.stream_options = { ...stream, include_usage: true };
+              modifiedBody = JSON.stringify(parsedBody);
+            }
+          }
           // Ask Jev to decide
           const requestModel = parsedBody.model ?? /\/models\/([^/:?]+)/.exec(reqUrl)?.[1];
           requestModelMatches = !options.usageMetadata || requestModel === options.usageMetadata.model;

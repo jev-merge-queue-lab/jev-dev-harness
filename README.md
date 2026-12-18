@@ -579,6 +579,13 @@ returns `efficiencyReport` with `--json`. No additional inference is required.
   Actual charges depend on your account.
 - `cacheReuse.originalInputTokens` counts the original input of reused decisions
   with recorded usage. Older entries can lack counters. Reuse adds no new usage.
+- `contextEstimate` counts distinct redacted snippets omitted by ranking and
+  estimates their size at four Unicode characters per token. A host might never
+  have read those snippets. Measured savings require equivalent paired runs.
+
+Run `jev-dev efficiency status` or `jev-dev efficiency status --json` offline
+to separate registration from actual Stop events, agent counters, estimates
+and the most recent measured comparison. [Interpret the results](docs/jev/MULTI-HARNESS-USAGE.md#checking-collection).
 
 ```markdown
 ### ⚡ Eficiência Jev
@@ -586,6 +593,7 @@ returns `efficiencyReport` with `--json`. No additional inference is required.
 - **Modelo e uso:** provider/modelo, cache, chamadas novas, tokens reportados e custo com cobertura; uso limitado a respostas validadas, podendo excluir retries e falhas; custo ausente: não informado.
 - **Execução:** latência, fallback e motivo quando retornados; verificações executadas com escopo e resultado.
 - A economia da tarefa exige uma comparação válida. Separe o consumo do agente, o custo adicional do Jev, os créditos informados e o desconto de tabela.
+- Mostre entrada, parcela em cache, saída e total quando disponíveis. Identifique os créditos Standard e o volume dos trechos omitidos como estimativas.
 ```
 
 ### 🌐 Live Telemetry Web Dashboard (`jev-dev dashboard`)

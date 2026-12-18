@@ -8,6 +8,7 @@ export const FACTUAL_EFFICIENCY_INSTRUCTION = [
   "Se a chamada falhar ou expirar, informe o ocorrido sem inventar contagens ou causa. Indique fallback e motivo quando retornados.",
   "Informe tokens e custos das respostas validadas com cobertura. Identifique priceEstimate como estimativa de tabela e cacheReuse como entrada histórica, separados do custo reportado.",
   "Separe agentUsage do uso do Jev. Indique turno parcial se complete for false. standardCredits é uma estimativa pela tarifa Standard. Só credits representa créditos informados.",
+  "Mostre entrada, parcela em cache, saída, total e créditos disponíveis. contextEstimate indica apenas o volume potencial dos trechos omitidos caso todos fossem lidos. Não o some à economia medida.",
   "Economia da tarefa permanece não medida sem comparação válida com baseline. Com manifesto disponível, use jev_compare_usage e separe os saldos do agente, do conjunto com Jev, dos créditos e dos recibos.",
   "Cache e heurística não são chamadas novas ao modelo. Só afirme verificação de comandos, auditoria de diff ou lint quando executada, com escopo e resultado.",
 ].join(" ");
@@ -59,8 +60,31 @@ export function buildModelUsageReport(metrics: TelemetryMetrics) {
   };
 }
 
+/** Compare distinct redacted Stage B snippets, without retaining text or assuming a host read. */
+export function estimateContext(candidates: { relativePath: string; snippet?: string }[], selected: { path: string }[]) {
+  const paths = new Set(selected.map(item => item.path));
+  const snippets = new Set<string>();
+  const retained = new Set<string>();
+  for (const { relativePath, snippet } of candidates) {
+    if (!snippet?.trim()) continue;
+    snippets.add(snippet);
+    if (paths.has(relativePath)) retained.add(snippet);
+  }
+  if (!snippets.size) return undefined;
+  let omittedCharacters = 0;
+  for (const snippet of snippets) {
+    if (!retained.has(snippet)) omittedCharacters += Array.from(snippet).length;
+  }
+  const charactersPerToken = 4;
+  return {
+    candidateSnippets: snippets.size, omittedSnippets: snippets.size - retained.size,
+    omittedCharacters, charactersPerToken, potentialTokens: Math.ceil(omittedCharacters / charactersPerToken),
+  };
+}
+
 export function buildContextEfficiencyReport(metrics: TelemetryMetrics, sample?: AgentSample) {
   const usage = buildModelUsageReport(metrics);
+  const estimate = metrics.contextEstimate;
   const agentUsage = sample && { source: sample.source, provider: sample.provider, complete: sample.complete,
     usage: sample.usage, costUsd: sample.costUsd, credits: sample.credits, standardCredits: sample.standardCredits };
   const { newModelCalls, reportedCostUsd, priceEstimate, costCoverage: { costedRequests } } = usage;
@@ -74,8 +98,11 @@ export function buildContextEfficiencyReport(metrics: TelemetryMetrics, sample?:
     ...(priceEstimate ? [`- Preço de tabela estimado em US$ ${priceEstimate.costUsd} para ${priceEstimate.requests} chamadas sem cobrança informada. Desconto estimado de US$ ${priceEstimate.discountVsStandardUsd} sobre a tarifa padrão.`] : []),
     ...(metrics.cachedInputRequests ? [`- As decisões reutilizadas tinham ${metrics.cachedInputTokens} tokens de entrada nas chamadas originais (${metrics.cachedInputRequests}/${metrics.cacheHits} acertos com registro). Esses tokens ficam fora do consumo novo.`] : []),
     ...(agentUsage ? [`- Agente (${agentUsage.complete ? "turno concluído" : "turno parcial"}) consumiu ${agentUsage.usage.totalTokens ?? "quantidade desconhecida de"} tokens. `
+      + `Entrada ${agentUsage.usage.inputTokens ?? "?"} (em cache ${agentUsage.usage.cachedInputTokens ?? "?"}), saída ${agentUsage.usage.outputTokens ?? "?"}. `
+      + (agentUsage.costUsd == null ? "" : `Custo informado de US$ ${agentUsage.costUsd}. `)
       + (agentUsage.credits ? `Créditos informados em ${agentUsage.credits.unit} somam ${agentUsage.credits.amount}.` : "Débito em créditos não informado.")
       + (agentUsage.standardCredits === null ? "" : ` Estimativa pela tarifa Standard de ${agentUsage.standardCredits} créditos.`)] : []),
+    ...(estimate ? [`- Contexto potencialmente evitado se todos os trechos fossem lidos, cerca de ${estimate.potentialTokens} tokens em ${estimate.omittedSnippets} de ${estimate.candidateSnippets} trechos distintos (${estimate.charactersPerToken} caracteres por token).`] : []),
     "- Economia da tarefa não medida. Use jev_compare_usage com execuções equivalentes sem e com Jev.",
   ].join("\n");
   return {
@@ -84,6 +111,7 @@ export function buildContextEfficiencyReport(metrics: TelemetryMetrics, sample?:
     candidatesAfterFilters: metrics.filteredCandidates,
     candidatesEvaluated: metrics.evaluatedCandidates ?? null,
     selectedFiles: metrics.selectedCount,
+    contextEstimate: estimate ?? null,
     agentUsage,
     scanPartial: metrics.scanPartial ?? null,
     scanBudgetMs: metrics.scanBudgetMs ?? null,

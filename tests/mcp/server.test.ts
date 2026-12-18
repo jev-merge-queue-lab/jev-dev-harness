@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import * as updates from "../../src/shared/update-checker.js";
 import * as contextRanker from "../../src/context-ranker/index.js";
+import * as version from "../../src/shared/version.js";
 import { TelemetryCollector } from "../../src/shared/telemetry.js";
 import { createMcpServer, TOOLS } from "../../src/mcp/server.js";
 import {
@@ -11,6 +12,20 @@ import {
 describe("MCP Server", () => {
   beforeEach(() => { vi.spyOn(updates, "createUpdateNotifier").mockReturnValue(async () => null); });
   afterEach(() => { vi.restoreAllMocks(); });
+  it("reports an in-place package replacement on a running server while preserving the tool result", async () => {
+    const server = createMcpServer();
+    const runtime = { loadedVersion: "0.2.25", diskVersion: "0.2.26", restartRequired: true };
+    vi.spyOn(version, "inspectMcpRuntime").mockReturnValue(runtime);
+    vi.spyOn(contextRanker, "rankContext").mockResolvedValue({
+      task: "test", repoPath: "/repo", selected: [], metrics: new TelemetryCollector().getMetrics(),
+      fallbackUsed: false, timestamp: new Date().toISOString(),
+    });
+    // @ts-expect-error accessing internal request handler for testing
+    const handler = server._requestHandlers.get(CallToolRequestSchema.shape.method.value);
+    const response = await handler({ method: "tools/call", params: { name: "jev_rank_context", arguments: { task: "test" } } });
+    expect(JSON.parse(response.content[0].text).efficiencyReport.mcpRuntime).toEqual(runtime);
+    expect(JSON.parse(response.content[1].text).instructionForAgent).toContain("restart");
+  });
   it("appends a single shared notice without altering tool errors or logging to stdout", async () => {
     const notice = { ...updates.unavailableUpdate("0.2.12"), notice: "Shared update notice" };
     const next = vi.fn().mockResolvedValueOnce(notice).mockResolvedValue(null);

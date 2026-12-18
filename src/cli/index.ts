@@ -28,6 +28,7 @@ import { activeCodexUsage } from "../shared/agent-collection.js";
 import { getHarnessVersion } from "../shared/version.js";
 import { beginMeasurement, finishMeasurement, withMeasurementRun } from "../shared/measurement-ledger.js";
 import { captureAgentUsage } from "./capture.js";
+import { printEfficiencyStatus } from "./usage-status.js";
 import { compareUsageRuns, importCodexUsage, listCodexUsage } from "../shared/usage-comparison.js";
 import { buildContextEfficiencyReport } from "../shared/efficiency.js";
 import { importAgentUsage, exportAgentUsage } from "../shared/agent-usage.js";
@@ -67,6 +68,10 @@ export function createCli(): Command {
 
   const efficiencyCommand = program.command("efficiency")
     .description("Import and compare reported usage across agent harnesses; no synthetic savings");
+  efficiencyCommand.command("status")
+    .description("Inspect registration, observed agent counters and the last comparison offline")
+    .option("--json", "Return diagnostics without configuration paths or prompts")
+    .action(printEfficiencyStatus);
   efficiencyCommand.command("capture")
     .description("Capture one Codex or Antigravity Stop hook or provider usage event from stdin, without inference")
     .option("--platform <name>", "Host agent for SDK events (e.g. Antigravity, Trae, Cursor)")
@@ -239,6 +244,13 @@ export function createCli(): Command {
         }
         console.log(`  Tokens (in/out):   ${result.metrics.tokensSent ?? "not informed"} / ${result.metrics.tokensReceived ?? "not informed"}`);
         console.log(`  Cache hits/misses: ${result.metrics.cacheHits} / ${result.metrics.cacheMisses}`);
+        const estimate = result.metrics.contextEstimate;
+        if (estimate) console.log(`  Omitted snippets: ${estimate.omittedSnippets}/${estimate.candidateSnippets} (~${estimate.potentialTokens} potential tokens if all were read, not measured savings)`);
+        if (agentUsage) {
+          const { usage, credits, standardCredits } = agentUsage;
+          console.log(`  Agent (${agentUsage.complete ? "complete" : "partial"}): ${usage.totalTokens ?? "?"} tokens (input ${usage.inputTokens ?? "?"}, cached ${usage.cachedInputTokens ?? "?"}, output ${usage.outputTokens ?? "?"})`);
+          console.log(`  Reported credits: ${credits ? credits.amount + " " + credits.unit : "unknown"}. Standard estimate: ${standardCredits ?? "unavailable"}`);
+        }
         console.log(`  Total latency:     ${result.metrics.latencyMs}ms`);
         console.log("=======================================================\n");
       } catch (err) {
@@ -760,6 +772,7 @@ export function createCli(): Command {
     .option("-p, --port <number>", "Port to listen on", (val) => parseInt(val, 10))
     .option("-u, --upstream <url>", "Upstream base URL")
     .option("--no-routing", "Passthrough only mode (baseline)")
+    .option("--include-usage", "Request usage on compatible Chat Completions streams unless explicitly set")
     .option("--usage-metadata <path>", "Task metadata JSON for measured provider responses")
     .option("--usage-output <path>", "Write sanitized agent usage on graceful shutdown")
     .option("--platform <name>", "Label agent usage, e.g. Trae or Antigravity, without changing routing")
@@ -772,6 +785,7 @@ export function createCli(): Command {
           port: options.port,
           upstreamBaseUrl: options.upstream,
           routing: options.routing !== false,
+          includeUsage: options.includeUsage,
           usageMetadata: options.usageMetadata ? JSON.parse(fs.readFileSync(path.resolve(options.usageMetadata), "utf8")) : undefined,
           usageOutputPath: options.usageOutput ? path.resolve(options.usageOutput) : undefined,
           measurementRunId: options.measurementRunId,
@@ -835,6 +849,7 @@ export function createCli(): Command {
       actionCommand.parent?.name() !== "pr" &&
       actionCommand.name() !== "mcp" &&
       actionCommand.name() !== "capture" &&
+      actionCommand.name() !== "status" &&
       actionCommand.name() !== "update" &&
       actionCommand.name() !== "setup" &&
       actionCommand.name() !== "version" &&

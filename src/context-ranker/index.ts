@@ -1,6 +1,7 @@
 import path from "node:path";
 import { JevCache } from "../shared/cache.js";
 import { TelemetryCollector } from "../shared/telemetry.js";
+import { estimateContext } from "../shared/efficiency.js";
 import { SafeJevClient } from "../shared/typesafe-client.js";
 import { executeStageA } from "./stage-a-filter.js";
 import { executeStageB } from "./stage-b-candidates.js";
@@ -76,6 +77,7 @@ export async function rankContext(
   telemetry.stop();
 
   const metrics = telemetry.toMetrics();
+  metrics.contextEstimate = estimateContext(heuristicCandidates, selected);
 
   return {
     task: options.task,

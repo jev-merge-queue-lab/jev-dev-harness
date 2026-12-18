@@ -5,10 +5,12 @@ import { SafeJevClient, noul } from "../shared/typesafe-client.js";
 import {
   getTelemetryFilePath,
   getTelemetrySummary,
+  getTelemetryEvents,
   recordTelemetryEvent,
 } from "../shared/telemetry.js";
 import { printJevBanner } from "./banner.js";
 import { configureAgents, type AgentStatus } from "./agents.js";
+import { collectionStatus } from "./usage-status.js";
 import { getHarnessVersion } from "../shared/version.js";
 import {
   ensureGitignoreJevCache,
@@ -43,6 +45,7 @@ export interface DoctorReport {
     error?: string;
   };
   mcpAgents: AgentStatus[];
+  usageDiagnostics: ReturnType<typeof collectionStatus>;
   rules: {
     hasGeminiMd: boolean;
     hasCursorRules: boolean;
@@ -110,6 +113,7 @@ Ao concluir qualquer tarefa de código, análise ou modificação em qualquer ID
 - **Contexto:** entradas visitadas, excluindo o conteúdo de diretórios ignorados; candidatos após filtros e avaliados; arquivos selecionados. Se a varredura for parcial, informe que arquivos relevantes podem não ter sido visitados e complemente a busca quando necessário. Se a chamada falhar ou expirar, informe isso sem inventar contagens ou causa.
 - **Modelo e uso:** provider/modelo, cache, chamadas novas, tokens e custo reportados com cobertura. O uso abrange respostas validadas e pode excluir retries e falhas. Ausente: não informado.
 - **Agente:** quando agentUsage estiver disponível, informe o consumo do agente em separado, indicando turnos parciais. Diferencie créditos informados de estimativas Standard.
+- Informe entrada, parcela em cache, saída e total. contextEstimate representa o tamanho aproximado de trechos fora da seleção caso fossem lidos. Consulte jev-dev efficiency status para verificar coletas anteriores sem atribuí-las à tarefa atual.
 - **Execução:** latência medida; fallback e motivo quando retornados; verificações executadas com escopo e resultado. Cache e heurística não são inferência nova.
 - **Economia da tarefa** permanece não medida sem comparação válida com baseline. Com um manifesto válido, use jev_compare_usage e informe separadamente a diferença do agente, o saldo após o consumo do Jev, os créditos comparáveis e os custos documentados. Identifique estimativas de tabela, descontos e tokens reutilizados pelo cache em separado.
 \`\`\`
@@ -255,7 +259,9 @@ export async function runDoctorCommand(options: DoctorOptions = {}): Promise<Doc
 
   // 6. Telemetry & Emit Ping
   const telemetryPath = getTelemetryFilePath();
-  const summary = getTelemetrySummary();
+  const events = getTelemetryEvents(1000);
+  const summary = getTelemetrySummary(events);
+  const usageDiagnostics = collectionStatus(mcpAgents, events);
   let pingEmitted = false;
 
   try {
@@ -288,6 +294,7 @@ export async function runDoctorCommand(options: DoctorOptions = {}): Promise<Doc
       error: connectionError,
     },
     mcpAgents,
+    usageDiagnostics,
     rules: {
       hasGeminiMd,
       hasCursorRules,
@@ -334,6 +341,11 @@ export async function runDoctorCommand(options: DoctorOptions = {}): Promise<Doc
   for (const agent of mcpAgents) {
     const status = agent.configured ? "✓ Configured" : "○ Not detected / Not configured";
     console.log(`  ${agent.name.padEnd(18)}: ${status} (${agent.collection})`);
+    const diagnostic = usageDiagnostics.find(entry => entry.name === agent.name);
+    if (diagnostic) {
+      console.log(`    Last platform counters · ${diagnostic.lastCollectedAt ?? "unobserved in recent events"}`);
+      for (const line of diagnostic.guidance) console.log("    " + line);
+    }
   }
   console.log("");
 

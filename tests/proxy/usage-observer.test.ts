@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getTelemetrySummary } from "../../src/shared/telemetry.js";
+import { efficiencyStatus } from "../../src/cli/usage-status.js";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,6 +10,58 @@ import { importAgentUsage } from "../../src/shared/agent-usage.js";
 import { ResponseUsageObserver } from "../../src/proxy/usage-observer.js";
 
 describe("Provider response observation", () => {
+  it("isolates telemetry by default and requests TRAE usage only on opted-in compatible streams", async () => {
+    expect(path.basename(path.dirname(process.env.JEV_TELEMETRY_FILE!))).toMatch(/^jev-test-telemetry-/);
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "jev-trae-"));
+    vi.spyOn(os, "homedir").mockReturnValue(home);
+    vi.stubEnv("CODEX_HOME", path.join(home, ".codex"));
+    vi.stubEnv("APPDATA", path.join(home, "app"));
+    fs.mkdirSync(path.join(home, ".trae"));
+    fs.writeFileSync(path.join(home, ".trae", "mcp.json"), JSON.stringify({ mcpServers: { "jev-dev": { command: "npx" } } }));
+    const upstream = http.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const options = JSON.parse(body).stream_options;
+      const usage = options?.include_usage ? { prompt_tokens: 60, prompt_tokens_details: { cached_tokens: 40 },
+        completion_tokens: 5, total_tokens: 65, credits: { amount: 0, unit: "plan" } } : null;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end("data: " + JSON.stringify({ options, usage }) + "\n\ndata: [DONE]\n\n");
+    });
+    await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+    try {
+      for (const includeUsage of [false, true]) {
+        const proxy = await startProxyServer({ port: 0, platform: "TRAE", quiet: true, routing: false, includeUsage,
+          upstreamBaseUrl: "http://127.0.0.1:" + (upstream.address() as { port: number }).port });
+        try {
+          const send = async (route: string, stream: boolean, include_usage?: boolean) => {
+            const response = await fetch("http://127.0.0.1:" + proxy.port + route, {
+              method: "POST", body: JSON.stringify({ stream, messages: [], stream_options: { extra: true, include_usage } }),
+            });
+            return JSON.parse((await response.text()).split("\n")[0]!.slice(6)).options;
+          };
+          const chat = "/v1/chat/completions?mode=test";
+          expect(await send(chat, true)).toEqual(includeUsage ? { extra: true, include_usage: true } : { extra: true });
+          expect(await send(chat, true, false)).toEqual({ extra: true, include_usage: false });
+          expect(await send(chat, false)).toEqual({ extra: true });
+          expect(await send("/v1/responses", true)).toEqual({ extra: true });
+          const agent = efficiencyStatus().agents.find(a => a.platform === "Trae");
+          expect(agent?.collection).toBe("jev-only");
+          if (!includeUsage) expect(agent?.lastCollectedAt).toBeNull();
+          else {
+            expect(agent?.lastSample).toMatchObject({ source: "proxy", credits: { amount: 0, unit: "plan" },
+              usage: { totalTokens: 65, cachedInputTokens: 40 } });
+            expect(agent?.guidance).toContain("The most recent capture had no counters.");
+          }
+        } finally { await proxy.close(); }
+      }
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      await new Promise<void>(resolve => upstream.close(() => resolve()));
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("merges Anthropic stream start/delta and ignores repeated cumulative snapshots", () => {
     const observer = new ResponseUsageObserver(true);
     const stream = [

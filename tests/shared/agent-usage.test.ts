@@ -7,6 +7,7 @@ import { compareUsageRuns } from "../../src/shared/usage-comparison.js";
 import { parseAgentCapture } from "../../src/shared/agent-collection.js";
 import { recordTelemetryEvent, getTelemetrySummary, TelemetryCollector } from "../../src/shared/telemetry.js";
 import { createCli } from "../../src/cli/index.js";
+import { efficiencyStatus } from "../../src/cli/usage-status.js";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import * as updates from "../../src/shared/update-checker.js";
@@ -36,6 +37,39 @@ function pair(harness: string) {
   return { manifest, file: write("comparison.json", manifest) };
 }
 describe("Provider usage normalization", () => {
+  it.each(["Codex", "Antigravity", "Trae"])("reports signed %s deltas with independent runs, Jev overhead and receipts", async harness => {
+    vi.spyOn(os, "homedir").mockReturnValue(dir);
+    vi.stubEnv("CODEX_HOME", path.join(dir, ".codex"));
+    vi.stubEnv("APPDATA", path.join(dir, "app"));
+    const { manifest, file } = pair(harness);
+    for (const id of ["base", "jev"]) {
+      const raw = run(id, harness, id === "base" ? 100 : 60);
+      write(id + ".json", { ...raw, events: [{ ...raw.events[0], credits: { amount: id === "base" ? 0.2 : 0.3, unit: "plan" } }] });
+    }
+    const ledgerPath = path.join(dir, "ledger.jsonl");
+    fs.writeFileSync(ledgerPath, [
+      { kind: "run_started" }, { kind: "request_started", requestId: "r" },
+      { kind: "request_completed", requestId: "r", usage: { inputTokens: 11, outputTokens: 4 } },
+      { kind: "run_finished" },
+    ].map(row => JSON.stringify({ ...row, runId: "pair" })).join("\n"));
+    const withJev = { ...manifest.withJev, ledgerPath, measurementRunId: "pair", allJevCallsRecorded: true };
+    write("comparison.json", { ...manifest, withJev });
+    const comparison = compareUsageRuns(file);
+    expect(comparison.moneyDeltaUsd).toBeNull();
+    const receipt = (fingerprint: string, amount: number) => ({ runFingerprint: fingerprint,
+      currency: "USD", amount, coverage: "all_agent_and_jev_costs", sourceReference: "test receipt" });
+    write("baseline-billing.json", receipt(comparison.baseline.fingerprint, 0.02));
+    write("jev-billing.json", receipt(comparison.withJev.fingerprint, 0.015));
+    write("comparison.json", { ...manifest, baseline: { ...manifest.baseline, billingReceipt: "baseline-billing.json" },
+      withJev: { ...withJev, billingReceipt: "jev-billing.json" } });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await createCli().parseAsync(["node", "jev-dev", "efficiency", "compare", "--manifest", file, "--json"]);
+    expect(efficiencyStatus().latestComparison).toMatchObject({
+      taskId: "task", harness, agentTokenDelta: 40, pipelineTokenDelta: 25,
+      agentCreditDelta: { unit: "plan", amount: -0.1 }, moneyDeltaUsd: 0.005,
+    });
+  });
+
   it("normalizes Antigravity SDK turn counters and keeps repeated observations out of totals", () => {
     const raw = { provider: "google", requestId: "private-request", format: "antigravity-sdk", usage: {
       prompt_token_count: 100, cached_content_token_count: 80, candidates_token_count: 12,

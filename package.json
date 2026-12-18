@@ -1,18 +1,18 @@
 {
   "name": "jev-dev-harness",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "engines": {
     "node": ">=22"
   },
   "jevUpdate": {
     "schemaVersion": 1,
     "reasons": [
-      "Run global setup from any directory without creating project files",
-      "Use setup --local for project settings, with checks for protected paths and tracked credentials",
-      "Clarify when an unused legacy Antigravity profile needs no action"
+      "Check agent usage, Stop delivery and MCP versions with jev-dev efficiency status",
+      "Separate observed tokens and credits, omitted snippet estimates and measured differences",
+      "Request usage on compatible streaming Chat Completions proxies with --include-usage"
     ],
     "requirements": [
-      "Restart MCP and dashboard processes. Use setup --local explicitly to initialize project files",
+      "Restart MCP and dashboard processes. Review the Codex Stop hook in /hooks",
       "Safety Pro Engine RC3 accepts harness 0.2.14 and 0.2.15 only; keep its trusted runtime separate"
     ]
   },

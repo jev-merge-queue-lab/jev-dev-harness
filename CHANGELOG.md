@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.25 - 2026-12-18
+
+- Add offline `jev-dev efficiency status` and doctor diagnostics for recent agent counters, Stop delivery, Codex approval records and observed MCP versions. Warn when a running server detects a package replacement.
+- Display input, cache reads, output, credit differences and collection times in the dashboard. Estimate omitted context from distinct redacted snippets. Only comparable runs provide measured differences.
+- Support opt-in `proxy --include-usage` on compatible Chat Completions streams, including provider routes labeled TRAE.
+- Isolate Vitest telemetry and exercise collection and signed savings for Codex, Antigravity and TRAE.
+
 ## 0.2.24 - 2026-12-18
 
 - Run `jev-dev setup`, `init` and provider switches globally without importing the working directory's `.env` or creating workspace files. This also works from Windows System32.

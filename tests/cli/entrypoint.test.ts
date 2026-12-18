@@ -207,6 +207,16 @@ describe("CLI entry points", () => {
     expect(capture.status, capture.stderr).toBe(0);
     expect(JSON.parse(capture.stdout)).toEqual({ decision: "allow" });
     expect(JSON.parse(fs.readFileSync(env.JEV_TELEMETRY_FILE, "utf8")).agentUsage.usage.totalTokens).toBe(50);
+    const status = spawnSync(process.execPath, ["bin/jev-dev.js", "efficiency", "status", "--json"],
+      { cwd: pkg, env, encoding: "utf8", timeout: 10000 });
+    expect(status.status, status.stderr).toBe(0);
+    const report = JSON.parse(status.stdout);
+    expect(report.agents).toContainEqual(expect.objectContaining({
+      collection: "antigravity-stop", lastStopAt: expect.any(String), lastCollectedAt: expect.any(String),
+      lastSample: expect.objectContaining({ source: "antigravity", credits: null, complete: true }),
+    }));
+    expect(report.platformUsage.rows).toMatchObject([{ tokens: 50, inputTokens: 40, cachedInputTokens: 13, outputTokens: 10 }]);
+    expect(report.latestComparison).toBeNull();
   }, 30000);
 
   it.skipIf(process.platform === "win32")("prints help through an npm-style symlink without a .js extension", () => {

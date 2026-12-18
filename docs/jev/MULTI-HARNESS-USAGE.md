@@ -53,6 +53,47 @@ command stores counters and a hash of the request identity locally. It makes
 no model call and discards transcript text, paths and raw request IDs.
 These observations alone cannot establish savings or replace a paired run.
 
+### Checking collection
+
+Run `jev-dev efficiency status --json` for an offline inspection. It reads
+settings and the latest 1,000 events without a model request or an update check.
+`doctor --json` also includes `usageDiagnostics`. Doctor retains its normal connectivity test.
+
+- `collection` describes configuration. `lastStopAt` records receipt of a native Stop event.
+  A partial Codex ranking snapshot or provider response alone cannot establish Stop delivery.
+- `lastAttemptAt` can be newer than `lastCollectedAt`. An empty transcript or
+  missing provider usage leaves the most recent valid `lastSample` in place.
+  Timestamps reflect local observation. Profiles of the same platform share history.
+- `hookTrust` checks the [Codex state entry](https://github.com/openai/codex/blob/main/codex-rs/app-server/tests/suite/v2/hooks_list.rs)
+  for the exact Stop group and handler. A saved approval can become stale.
+  Only Codex validates its hash. Review `/hooks` after changes. Jev never grants trust.
+- `lastMcp` records a version observation since 0.2.25. If the loaded package
+  differs from disk the server returns a restart notice. Older builds do not
+  report a version here. Restart the client and invoke Jev again to confirm.
+- Platform totals include cached reads in input. Coverage is shown per counter.
+  Credits from the provider and Codex Standard estimates have different meanings.
+  Latest ranking estimates use distinct nonempty redacted Stage B snippets,
+  excluding any text also selected. They assume four Unicode code points per token
+  and reading every candidate snippet. Partial scans only cover observed candidates.
+  No snippet text is added to telemetry.
+- `latestComparison` belongs to its own task and harness. Positive deltas mean
+  lower consumption with Jev. Negative deltas mean higher consumption.
+  A complete Jev ledger is required for net tokens, comparable provider units
+  for credits and complete receipts for USD. Missing evidence stays null.
+
+For a TRAE configuration that supports a custom provider endpoint, route only the
+intended client through the local proxy. Set the upstream to your provider's trusted origin.
+
+```sh
+jev-dev proxy generic --platform Trae --no-routing --include-usage --upstream https://api.openai.com
+```
+
+The optional flag requests a [final usage chunk](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events/)
+for streaming Chat Completions. It preserves explicit settings, including false.
+Enable it only for compatible providers. Both the client and provider must support
+the route. A missing chunk stays unknown. The proxy does not read private TRAE logs,
+change the client endpoint or convert BYOK tokens into subscription debits.
+
 ### Codex
 
 Jev registers an [MCP tool hook](https://learn.chatgpt.com/docs/hooks) in

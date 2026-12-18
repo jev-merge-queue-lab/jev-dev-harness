@@ -678,8 +678,8 @@
       const pt = lang === 'pt';
       const format = value => value.toLocaleString(pt ? 'pt-BR' : 'en-US', { maximumFractionDigits: 10 });
       const headers = pt
-        ? ['Agente', 'Fonte', 'Provedor', 'Tokens', 'Créditos', 'Custo (US$)', 'Cobertura']
-        : ['Agent', 'Source', 'Provider', 'Tokens', 'Credits', 'Cost (USD)', 'Coverage'];
+        ? ['Agente', 'Fonte', 'Provedor', 'Tokens', 'Créditos', 'Custo (US$)', 'Cobertura', 'Entrada / em cache / saída', 'Última coleta']
+        : ['Agent', 'Source', 'Provider', 'Tokens', 'Credits', 'Cost (USD)', 'Coverage', 'Input / cached / output', 'Last collected'];
       function cell(tag, text) {
         const el = document.createElement(tag);
         el.className = 'py-2 pr-4 tabular-nums';
@@ -700,8 +700,12 @@
           : `${row.tokenRecords}/${row.records} ${pt ? 'registros com tokens' : 'records with tokens'}`;
         const partial = row.partialRecords ? ` · ${row.partialRecords} ${pt ? 'parciais' : 'partial'}` : '';
         const source = row.source === 'jev' ? 'Jev' : `${pt ? 'Agente' : 'Agent'} · ${row.source}`;
+        const counter = (value, records) => value == null ? '—' : `${format(value)} (${records}/${row.records})`;
+        const breakdown = [counter(row.inputTokens, row.inputRecords), counter(row.cachedInputTokens, row.cachedRecords),
+          counter(row.outputTokens, row.outputRecords)].join(' / ');
         const cells = [row.platform, source, row.provider, row.tokens == null ? '—' : format(row.tokens),
-          credits, costs.join(' + ') || '—', covered + partial];
+          credits, costs.join(' + ') || '—', covered + partial, breakdown,
+          row.lastCollectedAt ? new Date(row.lastCollectedAt).toLocaleString(pt ? 'pt-BR' : 'en-US') : '—'];
         tr.append(...cells.map(text => cell('td', text)));
         return tr;
       });
@@ -723,9 +727,11 @@
       const dollars = pair?.moneyDeltaUsd;
       const scope = net != null ? (pt ? 'Agente e Jev' : 'Agent and Jev') : (pt ? 'Só agente' : 'Agent only');
       const label = pt ? 'Sem Jev menos com Jev' : 'Without Jev minus with Jev';
+      const credit = pair?.agentCreditDelta;
+      const creditLabel = credit ? ` · ${pt ? 'Créditos do agente' : 'Agent credits'} ${format(credit.amount)} ${credit.unit}` : '';
       const task = pair ? `${pair.taskId} · ${label}` : (pt ? 'Sem comparação' : 'No comparison');
       document.getElementById('metricTokensSaved').textContent = tokens == null ? missing : format(tokens);
-      document.getElementById('metricTokensSavedSub').textContent = tokens == null ? task : `${scope} · ${task}`;
+      document.getElementById('metricTokensSavedSub').textContent = (tokens == null ? task : `${scope} · ${task}`) + creditLabel;
       document.getElementById('metricDollarsSaved').textContent = dollars == null ? missing : `US$ ${format(dollars)}`;
       document.getElementById('metricDollarsSavedSub').textContent = pair && dollars == null
         ? (pt ? 'Faltam recibos completos' : 'Missing complete receipts') : task;
@@ -743,6 +749,13 @@
       const lines = [pt
         ? `Ranking de contexto em ${coverage} eventos. Entrada/saída de ${counts} tokens. Custo informado de ${cost}.`
         : `Context ranking in ${coverage} events. Input/output of ${counts} tokens. Reported cost of ${cost}.`];
+      const context = summary.latestContextEstimate;
+      if (context) {
+        const scope = [context.platform, context.timestamp, context.scanPartial ? (pt ? 'parcial' : 'partial') : ''].filter(Boolean).join(' · ');
+        lines.push(pt
+          ? `Último ranking (${scope}). Os ${context.omittedSnippets} trechos omitidos equivaleriam a cerca de ${format(context.potentialTokens)} tokens se fossem lidos. A economia real exige comparação.`
+          : `Latest ranking (${scope}). The ${context.omittedSnippets} omitted snippets would represent about ${format(context.potentialTokens)} tokens if read. Actual savings require a comparison.`);
+      }
       if (usage.estimatedRequests) {
         const estimate = `US$ ${format(usage.estimatedCostUsd)} (${usage.estimatedRequests}/${usage.newModelCalls})`;
         const discount = `US$ ${format(usage.estimatedDiscountUsd)}`;

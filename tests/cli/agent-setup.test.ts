@@ -10,6 +10,8 @@ import { parseAgentCapture } from "../../src/shared/agent-collection.js";
 import { getTelemetrySummary } from "../../src/shared/telemetry.js";
 import * as updates from "../../src/shared/update-checker.js";
 import { createCli } from "../../src/cli/index.js";
+import { efficiencyStatus } from "../../src/cli/usage-status.js";
+import { inspectMcpRuntime } from "../../src/shared/version.js";
 
 let home: string;
 const file = (name: string) => path.join(home, name);
@@ -43,6 +45,46 @@ afterEach(() => {
 });
 
 describe("Automatic agent registration", () => {
+  it("distinguishes enrollment, trust state and delivery offline without changing client files", async () => {
+    write(toml, codex);
+    write(hooks, { hooks: { Stop: [{ hooks: [{ type: "command", command: "other" }] }] } });
+    write(ag, {});
+    write(trae, {});
+    configureAgents("setup");
+    const original = [toml, hooks, ag, agHooks, trae].map(read);
+    await createCli().parseAsync(["node", "jev-dev", "efficiency", "status", "--json"]);
+    const output = vi.mocked(console.log).mock.calls.at(-1)![0];
+    expect(output).not.toContain(home);
+    expect(output).not.toContain("test-only");
+    expect(JSON.parse(output)).toMatchObject({ agents: [
+      { collection: "codex-stop", hookTrust: "review-required", lastStopAt: null, lastCollectedAt: null },
+      { collection: "antigravity-stop", lastCollectedAt: null },
+      { collection: "jev-only", lastCollectedAt: null },
+    ], latestComparison: null, latestContextEstimate: null });
+    expect([toml, hooks, ag, agHooks, trae].map(read)).toEqual(original);
+    expect(fs.existsSync(file("events.jsonl"))).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    const state = (group: number, value: string) => '\n[hooks.state.' + JSON.stringify(file(hooks) + ":stop:" + group + ":0") + ']\n' + value + '\n';
+    const other = original[0] + state(0, 'trusted_hash = "other"');
+    write(toml, other);
+    expect(efficiencyStatus().agents[0]?.hookTrust).toBe("review-required");
+    write(toml, other + state(1, 'trusted_hash = "recorded"'));
+    expect(efficiencyStatus().agents[0]?.hookTrust).toBe("approval-recorded");
+    write(toml, other + state(1, "enabled = false"));
+    expect(efficiencyStatus().agents[0]?.hookTrust).toBe("disabled");
+    expect(read(hooks)).toBe(original[1]);
+  });
+
+  it("flags a replaced MCP build but treats unreadable or unrelated packages as unknown", () => {
+    const loaded = { location: home, version: "0.2.24" };
+    expect(inspectMcpRuntime(loaded).restartRequired).toBeNull();
+    write("package.json", { name: "other", version: "0.2.25" });
+    expect(inspectMcpRuntime(loaded).restartRequired).toBeNull();
+    write("package.json", { name: "jev-dev-harness", version: "0.2.25" });
+    expect(inspectMcpRuntime(loaded)).toEqual({ loadedVersion: "0.2.24", diskVersion: "0.2.25", restartRequired: true });
+    expect(inspectMcpRuntime({ ...loaded, version: "0.2.25" }).restartRequired).toBe(false);
+  });
+
   it("registers detected clients on fresh setup, preserves other hooks and removes only Jev", () => {
     write(toml, '# unrelated\n[mcp_servers.jev_dev_other]\ncommand = "custom"\n');
     const other = { hooks: [{ type: "command", command: "other" }] };
@@ -77,8 +119,8 @@ describe("Automatic agent registration", () => {
     write(toml, before);
     write(trae, { mcpServers: { "jev-dev": registration }, keep: 1 });
     write(".cursor/mcp.json", {});
-    vi.spyOn(updates, "checkForUpdates").mockResolvedValue({ ...updates.unavailableUpdate("0.2.24"),
-      status: "up_to_date", latestVersion: "0.2.24", updateAvailable: false });
+    vi.spyOn(updates, "checkForUpdates").mockResolvedValue({ ...updates.unavailableUpdate("0.2.25"),
+      status: "up_to_date", latestVersion: "0.2.25", updateAvailable: false });
     await createCli().parseAsync(["node", "jev-dev", "update"]);
     expect(read(toml)).toContain('JEV_CODEX_USAGE = "1"');
     expect(read(toml)).toContain('PIN = "test-only" # keep me');
@@ -142,6 +184,8 @@ describe("Automatic agent registration", () => {
   });
 
   it("records the Codex Stop locally, rejects mismatched sessions and skips update checks", async () => {
+    write(toml, codex);
+    configureAgents("sync");
     vi.stubEnv("JEV_CODEX_USAGE", "1");
     vi.stubEnv("JEV_CLIENT_PLATFORM", "Codex");
     const notify = vi.fn();
@@ -161,7 +205,11 @@ describe("Automatic agent registration", () => {
       name: "jev_capture_codex_usage", arguments: { session_id, turn_id: "turn", transcript_path: path } } });
     expect((await stop("wrong")).isError).toBe(true);
     expect((await stop("session")).content[0].text).toBe("{}");
-    expect(getTelemetrySummary().platformUsage.rows).toMatchObject([{ platform: "Codex", tokens: 120, partialRecords: 1 }]);
+    await stop("session");
+    expect(getTelemetrySummary().platformUsage.rows).toMatchObject([{ platform: "Codex", tokens: 120, partialRecords: 1,
+      records: 1, inputTokens: 100, cachedInputTokens: 80, outputTokens: 20, standardCredits: 0.0248, credits: null }]);
+    expect(efficiencyStatus().agents[0]).toMatchObject({ lastStopAt: expect.any(String), lastCollectedAt: expect.any(String),
+      lastMcp: { restartRequired: false }, lastSample: { complete: false, source: "codex", standardCredits: 0.0248, credits: null } });
     expect(notify).not.toHaveBeenCalled();
   });
 

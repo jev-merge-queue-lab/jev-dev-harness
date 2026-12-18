@@ -44,7 +44,7 @@ export function getHarnessPackageInfo(): HarnessPackageInfo {
   }
 
   return {
-    version: cachedVersion || "0.2.24",
+    version: cachedVersion || "0.2.25",
     location: cachedLocation || process.cwd(),
   };
 }
@@ -54,4 +54,19 @@ export function getHarnessPackageInfo(): HarnessPackageInfo {
  */
 export function getHarnessVersion(): string {
   return getHarnessPackageInfo().version;
+}
+
+/** A long-lived MCP process can still serve the previous build after npm replaces it. */
+export function inspectMcpRuntime(loaded = getHarnessPackageInfo()) {
+  let diskVersion: string | null = null;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(loaded.location, "package.json"), "utf8"));
+    if (pkg.name === "jev-dev-harness" && typeof pkg.version === "string" && /^\d+\.\d+\.\d+([+-][\w.-]+)?$/.test(pkg.version)) {
+      diskVersion = pkg.version;
+    }
+  } catch {
+    // npm may temporarily remove the package during replacement.
+  }
+  return { loadedVersion: loaded.version, diskVersion,
+    restartRequired: diskVersion === null ? null : diskVersion !== loaded.version };
 }

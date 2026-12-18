@@ -13,7 +13,7 @@ import { reviewPatchPipeline } from "../patch-reviewer/index.js";
 import { lintSemantic } from "../semantic-linter/index.js";
 import { guardCheck } from "../tool-guard/index.js";
 import { recordTelemetryEvent, detectPlatform, TelemetryCollector } from "../shared/telemetry.js";
-import { getHarnessVersion } from "../shared/version.js";
+import { getHarnessVersion, inspectMcpRuntime } from "../shared/version.js";
 import { createUpdateNotifier } from "../shared/update-checker.js";
 import { compareUsageRuns, importCodexUsage } from "../shared/usage-comparison.js";
 import { importAgentUsage } from "../shared/agent-usage.js";
@@ -228,6 +228,7 @@ export function createMcpServer(): Server {
   // Handle tool invocation
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args = {} } = request.params;
+    const mcpRuntime = inspectMcpRuntime();
     const clientPlatform = detectPlatform({
       clientName: server.getClientVersion()?.name,
     });
@@ -236,7 +237,7 @@ export function createMcpServer(): Server {
       try {
         if (clientPlatform !== "Codex" || process.env.JEV_CODEX_USAGE !== "1") throw new Error("Disabled");
         const { platform, sample } = parseAgentCapture({ ...args, hook_event_name: "Stop" });
-        if (!recordTelemetryEvent({ type: "agent_usage", platform, agentUsage: sample,
+        if (!recordTelemetryEvent({ type: "agent_usage", platform, agentUsage: sample, mcpRuntime,
           provider: sample.provider, latencyMs: 0 })) throw new Error("Not recorded");
         return { content: [{ type: "text", text: "{}" }] };
       } catch {
@@ -258,7 +259,7 @@ export function createMcpServer(): Server {
         }
         case "jev_compare_usage": {
           const result = compareUsageRuns(path.resolve(String(args.manifestPath || "")));
-          recordTelemetryEvent({ type: "usage_comparison", comparison: result, provider: "offline",
+          recordTelemetryEvent({ type: "usage_comparison", comparison: result, provider: "offline", mcpRuntime,
             latencyMs: result.latencyMs, platform: clientPlatform });
           return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
         }
@@ -282,7 +283,7 @@ export function createMcpServer(): Server {
             ? Math.round(((initialCandidates - selectedCount) / initialCandidates) * 1000) / 10 : 0;
 
           recordTelemetryEvent({
-            type: "context_rank",
+            type: "context_rank", mcpRuntime,
             provider: result.metrics.provider,
             decisionMetrics: result.metrics,
             agentUsage,
@@ -296,7 +297,7 @@ export function createMcpServer(): Server {
 
           const responseWithEfficiency = {
             ...result,
-            efficiencyReport: buildContextEfficiencyReport(result.metrics, agentUsage),
+            efficiencyReport: { ...buildContextEfficiencyReport(result.metrics, agentUsage), mcpRuntime },
           };
 
           return {
@@ -362,7 +363,7 @@ export function createMcpServer(): Server {
           });
 
           recordTelemetryEvent({
-            type: "guard_check",
+            type: "guard_check", mcpRuntime,
             command,
             category: result.category,
             allowed: result.allowed,
@@ -414,7 +415,7 @@ export function createMcpServer(): Server {
           });
 
           recordTelemetryEvent({
-            type: "patch_review",
+            type: "patch_review", mcpRuntime,
             task,
             status: result.status,
             riskScore: result.riskScore,
@@ -464,7 +465,7 @@ export function createMcpServer(): Server {
           });
 
           recordTelemetryEvent({
-            type: "lint_semantic",
+            type: "lint_semantic", mcpRuntime,
             status: result.passed ? "PASSED" : "VIOLATIONS_FOUND",
             passed: result.passed,
             violationsCount: result.failedRules,
@@ -509,6 +510,10 @@ export function createMcpServer(): Server {
       };
     }
     }, name === "jev_rank_context" ? undefined : usage);
+    if (mcpRuntime.restartRequired) return { ...response, content: [...response.content, {
+      type: "text" as const,
+      text: JSON.stringify({ mcpRuntime, instructionForAgent: "The loaded Jev version differs from disk. Ask the user to restart this MCP client to load the installed version." }),
+    }] };
     const update = await nextUpdateNotice();
     // Keep the tool's first JSON content block intact; display-only notice, no auto-update instructions.
     if (update) return { ...response, content: [...response.content, {

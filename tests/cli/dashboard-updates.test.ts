@@ -32,7 +32,9 @@ describe("Dashboard efficiency", () => {
     const ui = dashboard();
     ui.context.usage = { eventWindow: 2, rows: [
       { platform: "<b>Codex</b>", source: "codex", provider: "openai", records: 1,
-        tokens: 120, tokenRecords: 1, partialRecords: 1, standardCredits: 0.05, standardRecords: 1 },
+        tokens: 120, tokenRecords: 1, partialRecords: 1, standardCredits: 0.05, standardRecords: 1,
+        inputTokens: 100, inputRecords: 1, cachedInputTokens: 80, cachedRecords: 1, outputTokens: 20, outputRecords: 1,
+        lastCollectedAt: "2026-12-18T17:00:00Z" },
       { platform: "Trae", source: "proxy", provider: "test", records: 1, credits: 0, creditRecords: 1, creditUnit: "plan" },
     ] };
     ui.run("renderPlatformUsage(usage, 'en')");
@@ -40,6 +42,8 @@ describe("Dashboard efficiency", () => {
     expect(rows[0].children[0].textContent).toBe("<b>Codex</b>");
     expect(rows[0].children[4].textContent).toContain("0.05 · estimate Standard");
     expect(rows[0].children[6].textContent).toContain("partial");
+    expect(rows[0].children[7].textContent).toBe("100 (1/1) / 80 (1/1) / 20 (1/1)");
+    expect(rows[0].children[8].textContent).toContain("2026");
     expect(rows[1].children[3].textContent).toBe("—");
     expect(rows[1].children[4].textContent).toBe("0 plan (1/1)");
     ui.run("renderPlatformUsage(null, 'pt')");
@@ -48,10 +52,12 @@ describe("Dashboard efficiency", () => {
   it("shows the latest signed differences, distinguishes scope and clears stale numbers", () => {
     const ui = dashboard();
     const value = (id: string) => ui.elements.get(id).textContent;
-    ui.context.pair = { taskId: "<b>example</b>", agentTokenDelta: 100, pipelineTokenDelta: -40, moneyDeltaUsd: 0 };
+    ui.context.pair = { taskId: "<b>example</b>", agentTokenDelta: 100, pipelineTokenDelta: -40, moneyDeltaUsd: 0,
+      agentCreditDelta: { amount: -2, unit: "plan" } };
     ui.run("renderEfficiency({ latestComparison: pair }, 'pt')");
     expect(value("metricTokensSaved")).toBe("-40");
     expect(value("metricTokensSavedSub")).toContain("Agente e Jev · <b>example</b>");
+    expect(value("metricTokensSavedSub")).toContain("Créditos do agente -2 plan");
     expect(value("metricDollarsSaved")).toBe("US$ 0");
     ui.run("renderEfficiency({ latestComparison: { agentTokenDelta: 0, taskId: 'task' } }, 'en')");
     expect(value("metricTokensSaved")).toBe("0");
@@ -60,6 +66,11 @@ describe("Dashboard efficiency", () => {
     ui.run("renderEfficiency({ usage: { eventsWithUsage: 1, eventsWithoutUsage: 0, inputTokens: 100, outputTokens: 20, costedRequests: 0, newModelCalls: 1, estimatedRequests: 1, estimatedCostUsd: 0.0000021, estimatedDiscountUsd: 0.0000021 } }, 'en')");
     expect(value("metricTokensSaved")).toBe("Not measured");
     expect(value("measuredUsage")).toContain("Estimated list price of US$ 0.0000021 (1/1)");
+    ui.run("renderEfficiency({ usage: { eventsWithUsage: 1, eventsWithoutUsage: 0 }, latestContextEstimate: { platform: 'Codex', omittedSnippets: 2, potentialTokens: 99 } }, 'pt')");
+    expect(value("measuredUsage")).toContain("99 tokens se fossem lidos");
+    expect(value("metricTokensSaved")).toBe("Não medida");
+    expect(value("metricTokensSavedSub")).not.toContain("plan");
+    ui.run("renderEfficiency({}, 'en')");
     expect(value("metricDollarsSaved")).toBe("Not measured");
   });
 });

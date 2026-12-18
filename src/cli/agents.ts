@@ -10,7 +10,10 @@ type Config = Record<string, unknown>;
 type Mode = "setup" | "sync" | "inspect" | "remove";
 type Collection = "codex-stop" | "antigravity-stop" | "jev-only" | "disabled" | "not-configured" | "needs-review";
 type Target = { name: string; platform: string; path: string };
-export type AgentStatus = Target & { detected: boolean; configured: boolean; collection: Collection };
+export type AgentStatus = Target & {
+  detected: boolean; configured: boolean; collection: Collection;
+  hookTrust?: "review-required" | "disabled" | "approval-recorded";
+};
 
 function object(value: unknown): Config {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a configuration object");
@@ -114,7 +117,18 @@ const stopHook = (server: string) => ({
   input: { session_id: "${session_id}", turn_id: "${turn_id}", transcript_path: "${transcript_path}" },
 });
 
-function codexHook(file: string, server: string, mode: Mode): Collection {
+// Codex owns approval and validates the declaration hash. Never synthesize or change trust.
+function hookTrust(file: string, group: number, index: number, state: Config): AgentStatus["hookTrust"] {
+  const key = file + ":stop:" + group + ":" + index;
+  const match = Object.keys(state).find(name => name === key ||
+    (process.platform === "win32" && name.toLowerCase() === key.toLowerCase()));
+  if (!match) return "review-required";
+  const saved = object(state[match]);
+  if (saved.enabled === false) return "disabled";
+  return typeof saved.trusted_hash === "string" && saved.trusted_hash.length ? "approval-recorded" : "review-required";
+}
+
+function codexHook(file: string, server: string, mode: Mode, status?: AgentStatus, state: Config = {}, canCapture = true): Collection {
   const before = read(file);
   const config = json(before);
   const hooks = config.hooks === undefined ? {} : object(config.hooks);
@@ -134,19 +148,27 @@ function codexHook(file: string, server: string, mode: Mode): Collection {
       return original.length && !remaining.length ? [] : [{ ...group, hooks: remaining }];
     });
   } else {
-    if (groups.flat().some(item => isDeepStrictEqual(item, hook) ||
-        (item.type === "command" && item.command === "jev-dev efficiency capture"))) return "codex-stop";
+    for (const [group, items] of groups.entries()) {
+      const index = items.findIndex(item => isDeepStrictEqual(item, hook) ||
+        (item.type === "command" && item.command === "jev-dev efficiency capture"));
+      if (index < 0) continue;
+      if (status) status.hookTrust = hookTrust(file, group, index, state);
+      if (items[index]?.type === "mcp_tool" && !canCapture) return "needs-review";
+      return "codex-stop";
+    }
     if (groups.flat().some(item => item.tool === hook.tool || (typeof item.command === "string" &&
         item.command.includes("efficiency capture")))) return "needs-review";
     if (mode === "inspect") return "jev-only";
     hooks.Stop = [...stops, { hooks: [hook] }];
+    if (status) status.hookTrust = "review-required";
   }
   config.hooks = hooks;
   save(file, before, JSON.stringify(config, null, 2));
   return mode === "remove" ? "not-configured" : "codex-stop";
 }
 
-function codexAgent(file: string, mode: Mode, env: Record<string, string>, before?: string): Collection {
+function codexAgent(status: AgentStatus, mode: Mode, env: Record<string, string>, before?: string): Collection {
+  const file = status.path;
   const home = path.dirname(file);
   const hooks = path.join(home, "hooks.json");
   const text = (before ?? "").replace(/^\uFEFF/, "");
@@ -215,8 +237,10 @@ function codexAgent(file: string, mode: Mode, env: Record<string, string>, befor
     save(file, before, next);
   }
   if (disabled) return "jev-only";
-  if (config.hooks !== undefined) return "needs-review";
-  return codexHook(hooks, key, mode);
+  const inline = config.hooks === undefined ? {} : object(config.hooks);
+  if (Object.keys(inline).some(key => key !== "state")) return "needs-review";
+  const state = inline.state === undefined ? {} : object(inline.state);
+  return codexHook(hooks, key, mode, status, state, mode !== "inspect" || previous.JEV_CODEX_USAGE === "1");
 }
 
 export function configureAgents(mode: Mode, env: Record<string, string> = {}): AgentStatus[] {
@@ -235,7 +259,7 @@ export function configureAgents(mode: Mode, env: Record<string, string> = {}): A
       }
       if (status.detected && path.isAbsolute(file)) {
         const before = read(file);
-        status.collection = target.platform === "Codex" ? codexAgent(file, mode, env, before)
+        status.collection = target.platform === "Codex" ? codexAgent(status, mode, env, before)
           : jsonAgent(target, mode, env, before);
         status.configured = status.collection === "codex-stop" || status.collection === "jev-only";
       }

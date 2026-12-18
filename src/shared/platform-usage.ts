@@ -1,5 +1,15 @@
 import type { TelemetryEvent } from "./telemetry.js";
 import { roundUsageAmount } from "./efficiency.js";
+import type { AgentSample } from "./agent-collection.js";
+
+export function hasAgentCounters(sample: AgentSample) {
+  return Object.values(sample.usage).some(value => value != null) ||
+    sample.costUsd != null || sample.credits != null;
+}
+
+export function platformLabel(platform?: string) {
+  return platform?.toLowerCase() === "trae" ? "Trae" : platform || "Unknown";
+}
 
 function usageRow(platform: string, source: string, provider: string, creditUnit: string | null) {
   return {
@@ -7,6 +17,10 @@ function usageRow(platform: string, source: string, provider: string, creditUnit
     tokens: null as number | null, tokenRecords: 0, costUsd: null as number | null, costRecords: 0,
     estimatedCostUsd: null as number | null, estimatedRequests: 0,
     credits: null as number | null, creditRecords: 0,
+    inputTokens: null as number | null, inputRecords: 0,
+    cachedInputTokens: null as number | null, cachedRecords: 0,
+    outputTokens: null as number | null, outputRecords: 0,
+    lastCollectedAt: null as string | null,
     standardCredits: null as number | null, standardRecords: 0,
   };
 }
@@ -26,12 +40,23 @@ export function summarizePlatformUsage(events: TelemetryEvent[]) {
     return row;
   }
   for (const event of events) {
-    const platform = event.platform || "Unknown";
+    const platform = platformLabel(event.platform);
     const metrics = event.decisionMetrics;
     if (metrics?.newModelCalls !== undefined) {
       const row = group(platform, "jev", metrics.provider ?? event.provider ?? "unknown");
       row.calls += metrics.newModelCalls;
       row.validated += metrics.validatedResponses ?? 0;
+      if (metrics.validatedResponses && (metrics.tokensSent != null || metrics.tokensReceived != null || metrics.costedRequests)) {
+        row.lastCollectedAt ??= event.timestamp;
+        if (metrics.tokensSent != null) {
+          row.inputTokens = (row.inputTokens ?? 0) + metrics.tokensSent;
+          row.inputRecords++;
+        }
+        if (metrics.tokensReceived != null) {
+          row.outputTokens = (row.outputTokens ?? 0) + metrics.tokensReceived;
+          row.outputRecords++;
+        }
+      }
       if (metrics.tokensSent != null && metrics.tokensReceived != null
           && (!metrics.newModelCalls || metrics.validatedResponses)) {
         row.tokens = (row.tokens ?? 0) + metrics.tokensSent + metrics.tokensReceived;
@@ -53,6 +78,20 @@ export function summarizePlatformUsage(events: TelemetryEvent[]) {
     if (seen.has(key)) continue;
     seen.add(key);
     const row = group(platform, sample.source, sample.provider, sample.credits?.unit ?? null);
+    if (hasAgentCounters(sample)) row.lastCollectedAt ??= event.timestamp;
+    const { inputTokens, cachedInputTokens, outputTokens } = sample.usage;
+    if (inputTokens != null) {
+      row.inputTokens = (row.inputTokens ?? 0) + inputTokens;
+      row.inputRecords++;
+    }
+    if (cachedInputTokens != null) {
+      row.cachedInputTokens = (row.cachedInputTokens ?? 0) + cachedInputTokens;
+      row.cachedRecords++;
+    }
+    if (outputTokens != null) {
+      row.outputTokens = (row.outputTokens ?? 0) + outputTokens;
+      row.outputRecords++;
+    }
     if (!sample.complete || sample.usage.totalTokens === null) row.partialRecords++;
     if (sample.usage.totalTokens !== null) {
       row.tokens = (row.tokens ?? 0) + sample.usage.totalTokens;

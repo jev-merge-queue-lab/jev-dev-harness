@@ -3,11 +3,12 @@ import * as path from "path";
 import * as os from "os";
 import { EventEmitter } from "events";
 import type { compareCodexRuns } from "./usage-comparison.js";
-import { roundUsd } from "./efficiency.js";
+import { roundUsd, type estimateContext } from "./efficiency.js";
 import type { DecisionUsage } from "./typesafe-client.js";
 import type { AgentSample } from "./agent-collection.js";
 import { currentDecisionMetrics } from "./measurement-ledger.js";
 import { summarizePlatformUsage } from "./platform-usage.js";
+import type { inspectMcpRuntime } from "./version.js";
 
 export type TelemetryEventType =
   | "context_rank"
@@ -29,6 +30,7 @@ export interface BaseTelemetryEvent {
   platform?: string; // e.g. "Codex", "Claude", "Gemini", "Antigravity", "Cursor", "Trae", "Terminal CLI"
   decisionMetrics?: TelemetryMetrics;
   agentUsage?: AgentSample;
+  mcpRuntime?: ReturnType<typeof inspectMcpRuntime>;
 }
 
 export interface ContextRankEvent extends BaseTelemetryEvent {
@@ -108,6 +110,9 @@ export interface UsageComparisonEvent extends BaseTelemetryEvent {
 }
 
 export interface TelemetrySummary {
+  latestContextEstimate: (NonNullable<TelemetryMetrics["contextEstimate"]> & {
+    timestamp: string; platform?: string; scanPartial: boolean;
+  }) | null;
   platformUsage: ReturnType<typeof summarizePlatformUsage>;
   totalEvents: number;
   /** @deprecated No valid baseline exists; unknown, not zero. */
@@ -170,6 +175,7 @@ export interface TelemetrySummary {
 }
 
 export interface TelemetryMetrics {
+  contextEstimate?: ReturnType<typeof estimateContext>;
   evaluatedCandidates?: number;
   /** Logical systemOne calls; transport retries are not counted here. */
   newModelCalls?: number;
@@ -340,13 +346,13 @@ export const telemetryEmitter = new EventEmitter();
 /**
  * Get the path to the global telemetry file ~/.jev-dev/telemetry.jsonl
  */
-export function getTelemetryFilePath(): string {
+export function getTelemetryFilePath(createDirectory = true): string {
   if (process.env.JEV_TELEMETRY_FILE) {
     return process.env.JEV_TELEMETRY_FILE;
   }
   const homeDir = os.homedir();
   const dir = path.join(homeDir, ".jev-dev");
-  if (!fs.existsSync(dir)) {
+  if (createDirectory && !fs.existsSync(dir)) {
     try {
       fs.mkdirSync(dir, { recursive: true });
     } catch {
@@ -550,7 +556,7 @@ export function recordTelemetryEvent(
  */
 export function getTelemetryEvents(limit = 100): TelemetryEvent[] {
   try {
-    const filePath = getTelemetryFilePath();
+    const filePath = getTelemetryFilePath(false);
     if (!fs.existsSync(filePath)) {
       return [];
     }
@@ -592,8 +598,8 @@ export function getTelemetryEvents(limit = 100): TelemetryEvent[] {
 /**
  * Compute aggregate metrics and summary stats from recorded telemetry
  */
-export function getTelemetrySummary(): TelemetrySummary {
-  const events = getTelemetryEvents(1000); // Sample up to 1000 recent events
+export function getTelemetrySummary(events = getTelemetryEvents(1000)): TelemetrySummary {
+  const lastRank = events.find(event => event.type === "context_rank");
 
   const usage: TelemetrySummary["usage"] = {
     scope: "context_rank_validated_responses", eventsWithUsage: 0, eventsWithoutUsage: 0,
@@ -738,6 +744,10 @@ export function getTelemetrySummary(): TelemetrySummary {
   return {
     totalEvents,
     platformUsage: summarizePlatformUsage(events),
+    latestContextEstimate: lastRank?.decisionMetrics?.contextEstimate ? {
+      ...lastRank.decisionMetrics.contextEstimate, timestamp: lastRank.timestamp,
+      platform: lastRank.platform, scanPartial: lastRank.decisionMetrics.scanPartial === true,
+    } : null,
     totalTokensSaved: null,
     estimatedDollarsSaved: null,
     savingsStatus: "not_measured",

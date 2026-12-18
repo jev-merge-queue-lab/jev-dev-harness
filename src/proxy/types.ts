@@ -1,6 +1,8 @@
 export type ProxyAgentTarget = "codex" | "claude" | "opencode" | "gemini" | "generic";
 
 export interface ProxyOptions {
+  /** Request a final usage chunk on compatible streaming Chat Completions routes. */
+  includeUsage?: boolean;
   platform?: string;
   port?: number;
   target?: ProxyAgentTarget;
